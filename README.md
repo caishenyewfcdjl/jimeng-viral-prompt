@@ -4,6 +4,19 @@
 
 默认只在本地分析原视频，即梦只用产品图参考。不会自动提交生成；案例导出保存在本地。可选同步需由用户配置自己的GitHub/飞书目标并明确启用。
 
+## 一键安装（复制给 Codex）
+
+将下面整段复制给 Codex，即可让它完成安装、依赖检查和可用性验证：
+
+```text
+帮我安装「复刻爆款即梦提示词直出」skill：
+https://github.com/caishenyewfcdjl/jimeng-viral-prompt
+
+安装到 ~/.codex/skills/jimeng-viral-prompt，自动安装所需依赖，检查 Python 和 FFmpeg，完成后验证是否可用。若已安装，请保留本机同步配置并更新到最新版。
+```
+
+仓库目前为私有仓库，安装者需登录已获得仓库访问权限的 GitHub 账号。飞书/GitHub 同步配置只保存在各自本机，新设备安装后需要单独配置。
+
 ## v2 能力
 
 - 原有切镜候选、前三秒密集抽帧、带时间码联系表、音轨提取和审稿校验保留。
@@ -15,7 +28,7 @@
 
 具体覆盖与验证边界见 [能力清单](evals/capabilities.md)。
 
-## 安装
+## 命令行安装
 
 ```sh
 git clone https://github.com/caishenyewfcdjl/jimeng-viral-prompt.git ~/.codex/skills/jimeng-viral-prompt
