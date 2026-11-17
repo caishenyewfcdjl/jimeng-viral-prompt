@@ -264,6 +264,15 @@ def synchronize(payload, config, state_path, apply=False, attachments=(), runner
                     raise SyncError('Lark ignored requested fields; reconcile remote state before retrying')
                 record = response.get('record', {}) if isinstance(response, dict) else {}
                 record_id = record.get('record_id', record.get('id'))
+                if record_id is None and isinstance(record.get('record_id_list'), list):
+                    ids = record['record_id_list']
+                    if len(ids) == 1:
+                        record_id = ids[0]
+                # Current CLI updates acknowledge the applied field map without repeating the ID.
+                if (record_id is None and state['remote_id'] and response.get('updated') is True
+                        and isinstance(record.get('update'), dict)
+                        and all(record['update'].get(name) == value for name, value in fields.items())):
+                    record_id = state['remote_id']
                 if not isinstance(record_id, str) or not re.fullmatch(r'rec[A-Za-z0-9_-]+', record_id):
                     raise SyncError('Unrecognized Lark receipt; reconcile remote state before retrying')
                 if state['remote_id'] and state['remote_id'] != record_id:

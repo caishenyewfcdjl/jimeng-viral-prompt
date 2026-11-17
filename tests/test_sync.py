@@ -48,6 +48,31 @@ class FakeLark:
 
 
 class SyncTests(unittest.TestCase):
+    def test_live_cli_create_id_list_and_update_field_map(self):
+        runner = FakeLark()
+        def actual_shapes(argv, cwd=None):
+            if '+record-upsert' in argv:
+                if '--record-id' in argv:
+                    values = json.loads(argv[argv.index('--json') + 1])
+                    return json.dumps({'ok': True, 'data': {'updated': True, 'record': {'update': values}}})
+                return json.dumps({'ok': True, 'data': {'created': True, 'record': {'record_id_list': ['recExample']}}})
+            return runner(argv, cwd=cwd)
+        created = sync.synchronize(payload(), lark(), self.state, apply=True, runner=actual_shapes)
+        updated = sync.synchronize(payload('v002'), lark(), self.state, apply=True, runner=actual_shapes)
+        self.assertEqual(created['remote_id'], updated['remote_id'])
+        self.assertEqual(updated['action'], 'update')
+
+    def test_partial_live_update_does_not_complete(self):
+        sync.synchronize(payload(), lark(), self.state, apply=True, runner=FakeLark())
+        runner = FakeLark()
+        def partial(argv, cwd=None):
+            if '+record-upsert' in argv:
+                return json.dumps({'data': {'updated': True, 'record': {'update': {'title': 'only one field'}}}})
+            return runner(argv, cwd=cwd)
+        with self.assertRaises(sync.SyncError):
+            sync.synchronize(payload('v002'), lark(), self.state, apply=True, runner=partial)
+        self.assertIsNotNone(json.loads(self.state.read_text())['pending'])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name)

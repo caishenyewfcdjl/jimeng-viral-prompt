@@ -2,6 +2,8 @@
 
 本模块把已审阅、显式选定的案例正文发送到用户指定的 GitHub Issue 或飞书 Base。默认仅本地预览；不自动上传原片、扫描账号资料或创建目标表。每个案例、每个目标各用一份本地状态文件。
 
+本机已启用配置放在 `config/runtime.local.json`，由Agent按SKILL.md读取。配置指定分享字段、后端配置路径和本地状态目录；路径和账号设置不提交Git。没有此文件或auto_sync不为true时维持默认关闭。CLI只处理单次同步，持续调用由每次执行skill的Agent完成，不是系统后台定时任务。
+
 ## 准备与运行
 
 1. 导出待分享的 `payload.json` 并检查正文，确认允许发送的内容。输入契约为 `schema_version:1`、稳定的`case_id`、`revision`、`title`、`body`、`content_sha256`（正文UTF-8的SHA-256）、空`attachments`数组。未知字段拒绝接收。
@@ -36,7 +38,7 @@ Windows的npm脚本入口可能是.cmd，不通过shell执行。可把 `lark_com
 - `base +record-upsert --base-token ... --table-id ... --json <字段映射> [--record-id ...]`
 - `base +record-upload-attachment --base-token ... --table-id ... --record-id ... --field-id ... --file ./文件名`
 
-连接器具体返回结构若改变，程序会停止并要求核对，不自动换身份或猜写入结果。用户身份授权不足时用正常登录授权流程恢复，不能自行切换bot。
+目前兼容创建回执的record_id、id及单元素record_id_list；更新回执不含ID时，必须有updated=true及完整匹配的字段映射才沿用已有记录编号。无法识别的结构仍会停止并要求核对，不自动换身份或猜写入结果。用户身份授权不足时用正常登录授权流程恢复，不能自行切换bot。
 
 ## 显式附件
 
