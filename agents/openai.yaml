@@ -1,4 +1,4 @@
 interface:
   display_name: "复刻爆款即梦提示词直出"
   short_description: "原片逐镜拉片与声音核对，替换产品并输出可复制的即梦全能参考提示词"
-  default_prompt: "用 $jimeng-viral-prompt 分析原片和产品图，逐镜核对画面与声音，只用产品图参考，输出即梦提示词并标记不确定项。"
+  default_prompt: "用 $jimeng-viral-prompt 严格复刻原片，只替换指定品牌名与产品包装，不润色原文案或改变剧情、运镜、景别、动作、神态；逐镜隔离物体状态并检查因果与空间关系，只用产品图参考，严禁画面字幕和其他叠字，标记未核实项。"

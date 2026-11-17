@@ -1,5 +1,7 @@
 # 拉片标准
 
+默认严格复刻。另建[strict-replication.md](strict-replication.md)规定的原句与逐镜首末状态台账；最终提示词逐句、逐镜与证据核对，品牌之外不润色。产品资料与原片冲突记在审稿表，不自动加等待镜头或换工具。
+
 ## 获取证据
 
 `python scripts/analyze_video.py --input "原片.mp4" --output "任务目录/evidence"`
