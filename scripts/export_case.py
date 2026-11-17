@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 SLUG = re.compile(r'[a-z0-9][a-z0-9_-]{0,79}\Z')
-SHARE_FIELDS = ('title', 'category', 'target_model', 'prompt', 'feedback', 'observations', 'learning', 'authorized_links')
+SHARE_FIELDS = ('title', 'category', 'target_model', 'prompt', 'feedback', 'observations', 'learning', 'authorized_links', 'outcome', 'skill_version', 'generation_parameters')
 LEARNING_TYPES = ('prompt_change', 'candidate_rule', 'reference_update', 'regression_case', 'tooling')
 SECRET = re.compile(r'(?i)(?:bearer\s+[a-z0-9._-]{12,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]+|sk-[a-z0-9_-]{16,}|(?:token|password|secret|api[_-]?key)\s*[:=]\s*["\']?[^\s"\']{8,})')
 LOCAL_PATH = re.compile(r'(?i)(?:[a-z]:[\\/]|file://|\\\\[a-z0-9]|/(?:Users|home|tmp|opt|mnt|private)/)')

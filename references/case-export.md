@@ -31,7 +31,7 @@
 
 `accepted` 仅用于用户明确接受，或用户事先授权的验收标准已满足。必须补充 `acceptance` 对象：`basis` 为 `user_confirmed` 或 `authorized_criteria`，`evidence` 为相应原话/标准与通过证据。结构校验通过不等于用户接受。
 
-其他字段如原片路径、产品资料、原始转录可存入本地case.json，但不属于分享字段。文件中不要保存账号密钥。
+其他字段如原片路径、产品资料、原始转录可存入本地case.json，但不属于分享字段。自动学习还可由用户选择共享outcome、skill_version、generation_parameters；未选就不会上传。文件中不要保存账号密钥。
 
 ## 命令
 
