@@ -1,0 +1,25 @@
+{
+  "enabled": false,
+  "consent_acknowledged": false,
+  "backend": "github",
+  "repository": "OWNER/REPOSITORY",
+  "base_token": "BASE_TOKEN",
+  "table_id": "tblTABLE_ID",
+  "identity": "user",
+  "lark_command": ["lark-cli"],
+  "fields": {
+    "case_id": "案例编号",
+    "revision": "版本",
+    "title": "标题",
+    "body": "内容",
+    "content_sha256": "内容指纹"
+  },
+  "attachments": {
+    "enabled": false,
+    "consent_acknowledged": false,
+    "field_id": "附件",
+    "allowed_roots": [],
+    "allowed_extensions": [".png", ".jpg", ".pdf"],
+    "max_bytes": 20971520
+  }
+}

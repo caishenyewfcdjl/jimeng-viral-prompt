@@ -1,8 +1,19 @@
 # 复刻爆款即梦提示词直出 · jimeng-viral-prompt
 
-面向 Codex 的视频拉片与商品替换 skill。提供原片和产品参考图，得到带证据的逐镜分析和可直接复制的即梦提示词。
+面向 Codex 的视频拉片与商品替换 skill。提供原片和产品参考图，得到带证据的逐镜分析和可直接复制的即梦提示词。也支持帧序列、分镜及用户指定的其他视频模型。
 
-默认只在本地分析原视频，即梦只用产品图参考。不会自动提交生成、上传案例或同步到社区。
+默认只在本地分析原视频，即梦只用产品图参考。不会自动提交生成；案例导出保存在本地。可选同步需由用户配置自己的GitHub/飞书目标并明确启用。
+
+## v2 能力
+
+- 原有切镜候选、前三秒密集抽帧、带时间码联系表、音轨提取和审稿校验保留。
+- 按素材选择手机随拍质感、职业与地区环境、工具接触、安装过程、材料状态、物理效果和反光控制。
+- 声音按起点、声床、台词、动作瞬态、音乐与画面同步拆解；核实状态单独记录。
+- 支持用户提示词范例的结构/长度/语言适配，以及图像、视频、音频参考模式切换。
+- 生成失败和成功都可逐镜复盘，输出分级学习卡、不可覆盖的案例版本。
+- 可选GitHub Issues和飞书多维表格同步。同一案例复用远程记录；默认预览，重复请求去重，提交结果不明时暂停重发。
+
+具体覆盖与验证边界见 [能力清单](evals/capabilities.md)。
 
 ## 安装
 
@@ -28,9 +39,12 @@ python -m pip install -r ~/.codex/skills/jimeng-viral-prompt/requirements.txt
 ```sh
 python scripts/analyze_video.py --input /path/to/video.mp4 --output /path/to/task/evidence
 python scripts/check_review.py /path/to/task/shots.json
+python scripts/export_case.py --input /path/to/case.json --output /path/to/cases
 python -m unittest discover -s tests -v
 ```
 
 候选切点和样本帧不能代替完整拉片；时间量化误差约一帧。完整流程见SKILL.md。生成效果必须用实际成片验证，不保证一次生成达到原片。
 
-当前作为账号内私有项目维护。展示文案无个人推广或社区回传入口。
+本地案例格式见 [案例导出](references/case-export.md)，可选远端配置见 [同步说明](references/sync.md)。Python导出工具不依赖外部账号；同步模块另需正常授权的gh/lark-cli。
+
+当前作为账号内私有项目维护。项目不含个人推广、预设社区接收地址、许可证文件或捆绑的第三方工具源代码。运行依赖单独安装。

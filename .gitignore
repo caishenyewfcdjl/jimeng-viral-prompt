@@ -6,6 +6,9 @@ __pycache__/
 outputs/
 evidence/
 cases/
+sync-state/
+*.state.json
+*.lock
 *.mp4
 *.mov
 *.wav
