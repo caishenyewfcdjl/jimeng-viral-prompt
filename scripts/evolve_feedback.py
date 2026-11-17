@@ -14,7 +14,7 @@ MARKER = re.compile(r'<!-- skill-feedback-v1\n(.*?)\n-->', re.S)
 
 
 def extract(body):
-    matches = MARKER.findall(body or '')
+    matches = MARKER.findall((body or '').replace('\r\n', '\n'))
     if len(matches) != 1 or len(matches[0]) > 50000:
         return None
     try:

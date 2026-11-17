@@ -108,5 +108,12 @@ class AutoFeedbackTests(unittest.TestCase):
         self.assertFalse(report['candidates'][0]['automatically_adopted'])
         self.assertIsNone(evolve.extract('<!-- skill-feedback-v1\nnot json\n-->'))
 
+    def test_windows_github_body_roundtrip(self):
+        cfg=self.authorize()
+        body=auto.package(self.case,cfg)['body'].replace('\n','\r\n')
+        self.assertIsNotNone(evolve.extract(body))
+        report=evolve.aggregate([dict(body=body,updated_at='2026',url='https://example.test/1')])
+        self.assertEqual(len(report['candidates']),1)
+
 
 if __name__ == '__main__': unittest.main()

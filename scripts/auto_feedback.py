@@ -106,7 +106,7 @@ def reconcile_github(payload, dest, state_path, runner=run_cli):
         if state.get('remote_id') == issue['number']:
             comments = json.loads(runner(['gh', 'api', f"repos/{repo}/issues/{issue['number']}/comments?per_page=100", '--paginate', '--slurp']))
             bodies.extend(c.get('body') or '' for page in comments for c in page)
-        if any(body.endswith(marker + '\n') for body in bodies):
+        if any(body.replace('\r\n', '\n').endswith(marker + '\n') for body in bodies):
             matches.append(issue['number'])
     if len(matches) != 1:
         return False
