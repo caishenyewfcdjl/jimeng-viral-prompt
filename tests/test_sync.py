@@ -166,7 +166,7 @@ class SyncTests(unittest.TestCase):
         sync.synchronize(payload(), config, self.state, True, [file, file], runner)
         uploads = [(args, cwd) for args, cwd in runner.calls if '+record-upload-attachment' in args]
         self.assertEqual(len(uploads), 1)
-        self.assertEqual(uploads[0][1], root)
+        self.assertTrue(uploads[0][1].samefile(root))
         self.assertEqual(uploads[0][0][-2:], ['--file', './preview.png'])
         sync.synchronize(payload(), config, self.state, True, [file], runner)
         self.assertEqual(len([a for a, _ in runner.calls if '+record-upload-attachment' in a]), 1)
