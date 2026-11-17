@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from export_case import SHARE_FIELDS, SECRET, LOCAL_PATH, validate, make_payload
-from sync_case import read_json, save_json, state_lock, synchronize, validate_config, run_cli, digest, SyncError
+from sync_case import read_json, save_json, state_lock, synchronize, validate_config, validate_payload, run_cli, digest, SyncError
 
 
 def consent_fingerprint(config):
@@ -58,6 +58,7 @@ def package(case, config):
     payload['case_id'] = config['installation_id'] + '-' + case['case_id']
     payload['body'] += '\n<!-- skill-feedback-v1\n' + encoded + '\n-->\n'
     payload['content_sha256'] = digest(payload['body'])
+    validate_payload(payload)
     return payload
 
 
@@ -201,6 +202,7 @@ def main():
         elif args.action in ('run', 'watch'):
             while True:
                 result = {'capture': capture(args.config), 'delivery': flush(args.config)}
+                save_json(args.config.resolve().parent / 'auto-status.local.json', {'last_run': int(time.time()), **result})
                 print(json.dumps(result, ensure_ascii=False), flush=True)
                 if args.action == 'run': return
                 time.sleep(30)
@@ -209,6 +211,8 @@ def main():
             jobs = [read_json(p) for p in (args.config.resolve().parent / 'auto-outbox').glob('*.json')]
             result = {'enabled': config.get('enabled'), 'jobs': len(jobs),
                       'delivered': sum(len(j['completed']) == len(config['destinations']) for j in jobs)}
+            status = args.config.resolve().parent / 'auto-status.local.json'
+            result['last_run'] = read_json(status) if status.exists() else None
         print(json.dumps(result, ensure_ascii=False))
     except (ValueError, OSError, SyncError, KeyError):
         parser.exit(1, 'Auto feedback stopped: check consent, scope, inputs or local status; no credentials printed.\n')
