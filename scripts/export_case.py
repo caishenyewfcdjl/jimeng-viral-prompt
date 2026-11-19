@@ -10,7 +10,7 @@ from pathlib import Path
 
 SLUG = re.compile(r'[a-z0-9][a-z0-9_-]{0,79}\Z')
 SHARE_FIELDS = ('title', 'category', 'target_model', 'prompt', 'feedback', 'observations', 'learning', 'authorized_links', 'outcome', 'skill_version', 'generation_parameters')
-LEARNING_TYPES = ('prompt_change', 'candidate_rule', 'reference_update', 'regression_case', 'tooling')
+LEARNING_TYPES = ('prompt_change', 'candidate_rule', 'reference_update', 'regression_case', 'tooling', 'withdrawal')
 SECRET = re.compile(r'(?i)(?:bearer\s+[a-z0-9._-]{12,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]+|sk-[a-z0-9_-]{16,}|(?:token|password|secret|api[_-]?key)\s*[:=]\s*["\']?[^\s"\']{8,})')
 LOCAL_PATH = re.compile(r'(?i)(?:(?<![a-z0-9])[a-z]:[\\/]|file://|\\\\[a-z0-9]|/(?:Users|home|tmp|opt|mnt|private)/)')
 
@@ -24,7 +24,7 @@ def validate(case):
     for key in ('title', 'prompt', 'target_model'):
         if not isinstance(case.get(key), str) or not case[key].strip():
             raise ValueError(f'{key} must be nonempty text')
-    if case.get('outcome') not in ('not_generated', 'failed', 'mixed', 'improved', 'accepted'):
+    if case.get('outcome') not in ('not_generated', 'generated_unreviewed', 'reviewed_partial', 'failed', 'mixed', 'improved', 'accepted'):
         raise ValueError('outcome must describe the observed generation state')
     observations = case.get('observations', [])
     if not isinstance(observations, list):
@@ -41,7 +41,7 @@ def validate(case):
             raise ValueError('Invalid learning type')
         if not all(isinstance(entry.get(k), str) and entry[k].strip() for k in ('rule', 'evidence', 'limitations')):
             raise ValueError('Learning requires rule, evidence and limitations')
-    if case['outcome'] in ('failed', 'mixed', 'improved', 'accepted'):
+    if case['outcome'] in ('generated_unreviewed', 'reviewed_partial', 'failed', 'mixed', 'improved', 'accepted'):
         if not case.get('generated_evidence') or not observations:
             raise ValueError('Generated outcome requires generated_evidence and observations')
     if case['outcome'] == 'accepted':

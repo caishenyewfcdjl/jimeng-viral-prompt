@@ -33,40 +33,48 @@ def extract(body):
 def aggregate(records):
     # Keep one latest contribution per case, so repeated revisions are not independent support.
     latest = {}
+    history = []
     for record in records:
         data = extract(record['body'])
         if data is not None:
+            history.append((record, data))
             key = (data['installation_id'], data['case_id'])
             old = latest.get(key)
             if old is None or (record['updated_at'], record['url']) > (old[0]['updated_at'], old[0]['url']):
                 latest[key] = (record, data)
     groups = {}
-    for key, (record, data) in latest.items():
+    # Retain evidence-bearing revisions when a later raw result has no review yet.
+    # Multiple revisions/results still contribute at most one independent case.
+    for record, data in sorted(history, key=lambda v: (v[0]['updated_at'], v[0]['url'])):
+        key = (data['installation_id'], data['case_id'])
         fields = data['fields']
         entries = fields.get('learning', [])
         if not isinstance(entries, list): continue
         for item in entries:
-            if not isinstance(item, dict) or item.get('type') not in ('candidate_rule', 'reference_update', 'regression_case', 'tooling'):
+            if not isinstance(item, dict) or item.get('type') not in ('candidate_rule', 'reference_update', 'regression_case', 'tooling', 'withdrawal'):
                 continue
             if not all(isinstance(item.get(k), str) and item[k].strip() for k in ('rule', 'evidence', 'limitations')):
                 continue
             rule = ' '.join(item['rule'].split())
             if len(rule) > 2000: continue
             identity = hashlib.sha256(rule.encode()).hexdigest()[:16]
-            group = groups.setdefault(identity, dict(rule=rule, cases={}, categories=set()))
+            group = groups.setdefault(identity, dict(rule=rule, cases={}))
+            if item['type'] == 'withdrawal':
+                group['cases'].pop(key, None)
+                continue
             category = fields.get('category', 'unspecified')
             if not isinstance(category, str): category = 'unspecified'
-            group['categories'].add(category)
             group['cases'][key] = dict(url=record['url'], outcome=fields.get('outcome', 'not_reported'),
-                                      evidence=item['evidence'], limitations=item['limitations'])
+                                      evidence=item['evidence'], limitations=item['limitations'], category=category)
     candidates = []
     for identity, group in sorted(groups.items()):
         cases = sorted(group['cases'].values(), key=lambda x: x['url'])
+        if not cases: continue
         candidates.append(dict(id=identity, proposed_rule=group['rule'], independent_cases=len(cases),
-                               categories=sorted(group['categories']), evidence=cases,
+                               categories=sorted({case['category'] for case in cases}), evidence=cases,
                                status='needs_cross_genre_evaluation', automatically_adopted=False))
     return dict(schema_version=1, contributing_cases=len(latest), candidates=candidates,
-                protected_contract=['brand_only_dialogue', 'original_shots_and_performance', 'no_overlay_text'],
+                protected_contract=['brand_only_dialogue', 'original_shots_and_performance', 'no_overlay_text', 'minimal_product_use_adaptation'],
                 evidence_limit='Reports are user/agent observations. Independent video evaluation and maintainer approval required.')
 
 
@@ -98,32 +106,51 @@ def collect(repo):
 
 
 def publish(repo, report):
+    branch = 'codex/learning-inbox'
+    existing = api(repo, 'pulls?state=open&head=' + repo.split('/')[0] + ':' + branch)
     if not report['candidates']:
+        for old in existing:
+            if old.get('draft') is True and '<!-- skill-learning-rolling-v1 -->' in (old.get('body') or ''):
+                api(repo, 'pulls/' + str(old['number']), dict(state='closed'), 'PATCH')
         return {'status': 'no_candidates'}
     # Candidate text is inert JSON in a review-only PR, never source code or workflow input.
     content = '# 自动学习候选提案\n\n状态：待跨题材验证和维护者审核，未修改正式规则。\n\n'
     content += '审核须核对原始证据、与现有规则冲突、保留案例的新旧效果及实际生成费用授权。\n'
     content += '原文只换品牌、保留原片镜头表演、无画面叠字是固定要求，反馈不能覆盖。\n\n'
     content += '```json\n' + json.dumps(report, ensure_ascii=False, indent=2).replace('`', '\\u0060').replace('<', '\\u003c') + '\n```\n'
-    fingerprint = hashlib.sha256(content.encode()).hexdigest()[:16]
-    branch = 'codex/learning-' + fingerprint
-    existing = api(repo, 'pulls?state=all&head=' + repo.split('/')[0] + ':' + branch)
-    if existing:
-        return {'status': 'existing_proposal', 'url': existing[0]['html_url']}
     branches = pages(repo, 'branches?per_page=100')
     if not any(b['name'] == branch for b in branches):
         main = api(repo, 'git/ref/heads/main')['object']['sha']
         api(repo, 'git/refs', {'ref': 'refs/heads/' + branch, 'sha': main}, 'POST')
-    path = 'evolution/proposals/' + fingerprint + '.md'
+    path = 'evolution/proposals/current.md'
     tree_sha = api(repo, 'git/ref/heads/' + branch)['object']['sha']
-    tree = api(repo, 'git/trees/' + tree_sha + '?recursive=1')
-    if not any(i['path'] == path for i in tree['tree']):
-        api(repo, 'contents/' + path, dict(message='Add evidence-linked learning proposal', branch=branch,
-            content=base64.b64encode(content.encode()).decode()), 'PUT')
-    body = '自动汇总已授权案例中的候选规则。仅提交提案文档，正式 skill 未改变。\n\n合并提案不代表规则已验证；采纳需要单独实现、跨题材评价及维护者审核。'
-    result = api(repo, 'pulls', dict(title='学习候选：' + str(len(report['candidates'])) + ' 条待验证规则',
-                                   head=branch, base='main', body=body, draft=True), 'POST')
-    return {'status': 'proposal_created', 'url': result['html_url']}
+    tree_id = api(repo, 'git/commits/' + tree_sha)['tree']['sha']
+    tree = api(repo, 'git/trees/' + tree_id + '?recursive=1')
+    previous = next((i for i in tree['tree'] if i['path'] == path), None)
+    encoded = content.encode('utf-8')
+    blob_sha = hashlib.sha1(b'blob ' + str(len(encoded)).encode() + b'\0' + encoded).hexdigest()
+    changed = previous is None or previous['sha'] != blob_sha
+    if changed:
+        payload = dict(message='Update evidence-linked learning proposal', branch=branch,
+                       content=base64.b64encode(encoded).decode())
+        if previous: payload['sha'] = previous['sha']
+        api(repo, 'contents/' + path, payload, 'PUT')
+    body = '自动汇总已授权案例中的候选规则。仅提交提案文档，正式 skill 未改变。\n\n合并提案不代表规则已验证；采纳需要单独实现、跨题材评价及维护者审核。\n\n<!-- skill-learning-rolling-v1 -->'
+    title = '学习候选：' + str(len(report['candidates'])) + ' 条待验证规则'
+    if existing:
+        result = existing[0]
+        if result.get('title') != title:
+            api(repo, 'pulls/' + str(result['number']), dict(title=title), 'PATCH')
+    else:
+        result = api(repo, 'pulls', dict(title=title, head=branch, base='main', body=body, draft=True), 'POST')
+    # Retire only unchanged legacy drafts created by this script, never arbitrary PRs.
+    retired = []
+    for old in pages(repo, 'pulls?state=open&per_page=100'):
+        if (old.get('draft') is True and re.fullmatch(r'codex/learning-[a-f0-9]{16}', old.get('head', {}).get('ref', ''))
+                and old.get('body') == body.split('\n\n<!--')[0]):
+            api(repo, 'pulls/' + str(old['number']), dict(state='closed'), 'PATCH')
+            retired.append(old['number'])
+    return {'status': 'proposal_updated' if changed else 'existing_proposal', 'url': result['html_url'], 'retired': retired}
 
 
 def main():
