@@ -12,6 +12,7 @@
 | 手机质感、职业与地区环境 | creative-controls.md | UGC及职业人物场景评估 |
 | 工具接触、安装顺序、材料状态 | creative-controls.md | 施工/表面处理场景评估 |
 | 力的传递、物理效果、倒影 | creative-controls.md | 物理效果与反射场景评估 |
+| 按产品图最小适配使用部位，保护其余原片细节 | product-substitution.md、check_fidelity.py | 部位/朝向联动通过；附带改台词/镜头/工具、跨镜泄漏及缺证据反例拒绝 |
 | 声音起点、声床、动作同步、台词密度 | audio-design.md | 有声/缺音频/时长冲突场景评估 |
 | 用户提示词范例、模型与语言适配 | prompt-adaptation.md | 紧凑范例与静态证据场景评估 |
 | 失败诊断、成功提炼、分级学习 | iteration-learning.md | 随机成功不宣称因果的场景评估 |
