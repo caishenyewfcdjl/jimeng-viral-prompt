@@ -154,6 +154,21 @@ class ResultLoopTests(unittest.TestCase):
         report=evolve.aggregate([first,last,dict(body=auto.package(other,cfg)['body'],updated_at='2026-01-01',url='https://example.test/3')])
         self.assertEqual(report['candidates'][0]['independent_cases'],1)
 
+    def test_issue_activity_does_not_resurrect_withdrawn_candidate(self):
+        cfg=read_json(self.config)
+        item=dict(type='candidate_rule',rule='Preserve topology',evidence='s1-s2',limitations='one genre')
+        first=dict(self.case,learning=[item])
+        withdrawal=dict(self.case,revision='v002',learning=[dict(item,type='withdrawal')])
+        raw=dict(self.case,revision='v003',learning=[])
+        issue=dict(number=1,body=auto.package(first,cfg)['body'],created_at='2026-01-01',
+                   updated_at='2026-01-03',html_url='https://example.test/1')
+        comments=[dict(body=auto.package(c,cfg)['body'],created_at=date,updated_at=date,
+                       html_url='https://example.test/1#'+date)
+                  for c,date in [(withdrawal,'2026-01-02'),(raw,'2026-01-03')]]
+        with patch.object(evolve,'pages',side_effect=[[issue],comments]):
+            report=evolve.aggregate(evolve.collect('example/private'))
+        self.assertEqual(report['candidates'],[])
+
     def test_revocation_stops_following_delivery_in_same_run(self):
         auto.enqueue(self.case,self.config)
         auto.enqueue(dict(self.case,revision='v002'),self.config)

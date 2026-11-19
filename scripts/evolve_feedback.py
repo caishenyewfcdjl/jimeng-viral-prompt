@@ -99,9 +99,11 @@ def collect(repo):
     records = []
     for issue in pages(repo, 'issues?state=open&per_page=100'):
         if 'pull_request' in issue or not extract(issue.get('body')): continue
-        records.append(dict(body=issue['body'], updated_at=issue['updated_at'], url=issue['html_url']))
+        # Revisions are immutable messages. Issue.updated_at also changes on new
+        # comments and would incorrectly make the original body a newer event.
+        records.append(dict(body=issue['body'], updated_at=issue['created_at'], url=issue['html_url']))
         for comment in pages(repo, f"issues/{issue['number']}/comments?per_page=100"):
-            records.append(dict(body=comment.get('body', ''), updated_at=comment['updated_at'], url=comment['html_url']))
+            records.append(dict(body=comment.get('body', ''), updated_at=comment['created_at'], url=comment['html_url']))
     return records
 
 
