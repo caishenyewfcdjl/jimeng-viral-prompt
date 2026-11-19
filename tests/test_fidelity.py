@@ -93,6 +93,96 @@ class FidelityTest(unittest.TestCase):
         for data in ([], {}, {'brand_replacements': [None], 'shots': [None], 'lines': [None]}):
             self.assertTrue(module.check(data, self.base)[0])
 
+    def product_case(self):
+        data = self.sample([
+            ('dining', dict(orientation='opening_up', contents='food')),
+            ('cleaning', dict(contact_surface='inside', orientation='opening_up', tool='blue_cloth')),
+        ])
+        data['shots'][1]['target']['objects']['prop']['start']['contact_surface'] = 'outside_bottom'
+        data['shots'][1]['target']['objects']['prop']['start']['orientation'] = 'bottom_up'
+        data['product_adaptations'] = [
+            dict(id='A1', shot_id='S1', path=['objects', 'prop', 'start', 'contact_surface'],
+                 source='inside', target='outside_bottom', basis='product_reference',
+                 reason='Target product specifies the exterior pan bottom', evidence=['frame.txt']),
+            dict(id='A2', shot_id='S1', path=['objects', 'prop', 'start', 'orientation'],
+                 source='opening_up', target='bottom_up', basis='usage_dependency', depends_on='A1',
+                 reason='Expose the required contact surface without changing camera', evidence=['frame.txt']),
+        ]
+        return data
+
+    def test_product_use_and_necessary_orientation_change(self):
+        data = self.product_case()
+        errors, warnings = module.check(data, self.base)
+        self.assertEqual(errors, [])
+        self.assertTrue(any('manual review' in w for w in warnings))
+
+    def test_product_exception_does_not_unlock_other_facts(self):
+        data = self.product_case()
+        for field in ('camera', 'framing', 'start', 'end', 'phase', 'expression', 'action'):
+            changed = copy.deepcopy(data)
+            changed['shots'][1]['target'][field] = 'unauthorized'
+            self.assertTrue(module.check(changed, self.base)[0], field)
+        for field in ('tool', 'orientation', 'contents'):
+            changed = copy.deepcopy(data)
+            changed['shots'][0]['target']['objects']['prop']['start'][field] = 'leaked cleaning state'
+            self.assertTrue(module.check(changed, self.base)[0], field)
+        changed = copy.deepcopy(data)
+        changed['lines'][0]['target'] = 'New polished dialogue'
+        self.assertTrue(module.check(changed, self.base)[0])
+
+    def test_product_exception_needs_exact_evidence_and_cause(self):
+        data = self.product_case()
+        for field, value in [('reason', ''), ('evidence', ['missing.txt']), ('source', 'wrong'),
+                             ('target', ''), ('shot_id', 'missing'), ('basis', 'rewrite')]:
+            changed = copy.deepcopy(data)
+            changed['product_adaptations'][0][field] = value
+            self.assertTrue(module.check(changed, self.base)[0], field)
+        for cause in ('missing', 'A2', ['A1'], None):
+            changed = copy.deepcopy(data)
+            changed['product_adaptations'][1]['depends_on'] = cause
+            self.assertTrue(module.check(changed, self.base)[0])
+
+    def test_product_exception_cannot_whitelist_camera_or_whole_objects(self):
+        data = self.product_case()
+        for path in (['camera'], ['objects'], ['objects', 'prop', 'start', 'tool'],
+                     ['objects', '*', 'start', 'contact_surface'], ['action']):
+            changed = copy.deepcopy(data)
+            changed['product_adaptations'][0]['path'] = path
+            self.assertTrue(module.check(changed, self.base)[0], path)
+        changed = copy.deepcopy(data)
+        changed['product_adaptations'].append(copy.deepcopy(changed['product_adaptations'][0]))
+        self.assertTrue(module.check(changed, self.base)[0])
+        changed['product_adaptations'][-1]['id'] = 'A3'
+        self.assertTrue(module.check(changed, self.base)[0])
+
+    def test_product_exception_is_not_implicit_and_must_be_applied(self):
+        data = self.product_case()
+        data.pop('product_adaptations')
+        self.assertTrue(module.check(data, self.base)[0])
+        data = self.product_case()
+        data['shots'][1]['target'] = copy.deepcopy(data['shots'][1]['source'])
+        self.assertTrue(module.check(data, self.base)[0])
+        data = self.product_case()
+        data['product_adaptations'][1]['shot_id'] = 'S0'
+        self.assertTrue(module.check(data, self.base)[0])
+
+    def test_product_use_across_domains_without_scene_rewrites(self):
+        for field, before, after in [('contact_surface', 'inside', 'outside_bottom'),
+                                     ('application_site', 'skin', 'hair'),
+                                     ('dispensing_method', 'aerosol', 'squeeze_nozzle')]:
+            with self.subTest(field=field):
+                data = self.sample([('use', {field: before})])
+                data['shots'][0]['target']['objects']['prop']['end'][field] = after
+                data['product_adaptations'] = [dict(
+                    id='A1', shot_id='S0', path=['objects', 'prop', 'end', field],
+                    source=before, target=after, basis='product_reference', reason='Visible product use',
+                    evidence=['frame.txt'])]
+                self.assertEqual(module.check(data, self.base)[0], [])
+        for invalid in (None, {}, [None], [{'id': [], 'path': []}]):
+            data = self.product_case()
+            data['product_adaptations'] = invalid
+            self.assertTrue(module.check(data, self.base)[0])
+
 
 if __name__ == '__main__':
     unittest.main()

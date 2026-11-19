@@ -1,8 +1,81 @@
 """Check a source/target ledger, not the truth of source evidence or model output."""
 import argparse
+import copy
 import json
 import re
 from pathlib import Path
+
+
+PRODUCT_FIELDS = {'application_site', 'contact_surface', 'dispensing_method'}
+DEPENDENT_FIELDS = {'orientation', 'contact_point', 'display_surface', 'support', 'cap'}
+
+
+def product_targets(data, shots, replace, evidence, errors, warnings):
+    """Apply only evidence-backed object-state deltas; never unlock whole shots."""
+    originals = {s.get('id'): s.get('source') for s in shots
+                 if isinstance(s, dict) and isinstance(s.get('id'), str)}
+    expected = {key: copy.deepcopy(replace(value)) for key, value in originals.items()}
+    changes = data.get('product_adaptations', [])
+    if not isinstance(changes, list):
+        errors.append('product_adaptations must be list')
+        return expected
+    accepted, touched = {}, set()
+    for change in changes:
+        label = 'product adaptation'
+        if not isinstance(change, dict):
+            errors.append(label + ' must be object')
+            continue
+        identity, shot_id, path = change.get('id'), change.get('shot_id'), change.get('path')
+        if not isinstance(identity, str) or not identity or identity in accepted:
+            errors.append(label + ' id missing or duplicate')
+            continue
+        label = identity
+        if (not isinstance(shot_id, str) or shot_id not in originals or
+                not isinstance(path, list) or len(path) != 4 or
+                not all(isinstance(p, str) and p for p in path) or
+                path[0] != 'objects' or path[2] not in ('start', 'end') or
+                path[3] not in PRODUCT_FIELDS | DEPENDENT_FIELDS):
+            errors.append(label + ': only named product-use object-state fields may change')
+            continue
+        key = (shot_id, tuple(path))
+        if key in touched:
+            errors.append(label + ': duplicate adapted path')
+            continue
+        if (not isinstance(change.get('reason'), str) or not change['reason'].strip() or
+                not evidence(change.get('evidence'))):
+            errors.append(label + ': product-use reason and existing evidence required')
+            continue
+        basis, cause = change.get('basis'), change.get('depends_on')
+        if basis == 'product_reference':
+            if path[3] not in PRODUCT_FIELDS or cause is not None:
+                errors.append(label + ': direct change must be a product use site or dispensing method')
+                continue
+        elif basis == 'usage_dependency':
+            parent = accepted.get(cause) if isinstance(cause, str) else None
+            if (not parent or parent['shot_id'] != shot_id or
+                    path[3] not in DEPENDENT_FIELDS):
+                errors.append(label + ': dependency needs an earlier use change in the same shot')
+                continue
+        else:
+            errors.append(label + ': invalid product-use basis')
+            continue
+        original, patched = originals[shot_id], expected[shot_id]
+        try:
+            for part in path[:-1]:
+                original, patched = original[part], patched[part]
+            before, after = change.get('source'), change.get('target')
+            if (not isinstance(before, str) or not before.strip() or
+                    not isinstance(after, str) or not after.strip() or
+                    original[path[-1]] != before or patched[path[-1]] == after):
+                raise ValueError('mismatched or empty change')
+            patched[path[-1]] = after
+        except (KeyError, TypeError, ValueError):
+            errors.append(label + ': exact source field missing or change does not match')
+            continue
+        touched.add(key)
+        accepted[identity] = change
+        warnings.append(label + ': product evidence and necessity require manual review')
+    return expected
 
 
 def check(data, base):
@@ -68,6 +141,7 @@ def check(data, base):
     shots = data.get('shots')
     if not isinstance(shots, list) or not shots:
         return errors + ['shots must be nonempty list'], warnings
+    expected_targets = product_targets(data, shots, replace, evidence, errors, warnings)
     shot_ids, first_seen = set(), []
     for shot in shots:
         if not isinstance(shot, dict):
@@ -92,7 +166,7 @@ def check(data, base):
             for name, states in objects.items():
                 if not isinstance(states, dict) or not all(isinstance(states.get(k), dict) and states[k] for k in ('start', 'end')):
                     fail(f'{identity}/{name}: explicit start and end states required')
-        if target != replace(source):
+        if target != expected_targets.get(identity):
             fail(f'{identity}: protected shot facts/states changed or leaked from another phase')
         if not evidence(shot.get('evidence')):
             fail(f'{identity}: shot evidence missing')
