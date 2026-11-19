@@ -19,7 +19,7 @@
       ],
       "evidence": [
         {
-          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/17#issuecomment-7007701313",
+          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/17#issuecomment-7008094048",
           "outcome": "not_reported",
           "evidence": "0—13秒保留老年人刷锅、年轻人介入、涂抹、蓝布擦拭和举产品结尾；5秒附近出现鲜蓝色内容物。",
           "limitations": "参考海报只能证明湖蓝瓶身，不能证明内容物是蓝色；不将此项直接判定为产品错误。",
@@ -58,14 +58,14 @@
       ],
       "evidence": [
         {
-          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/7#issuecomment-7007688104",
+          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/7#issuecomment-7008099463",
           "outcome": "not_reported",
           "evidence": "0.75秒外底有明显同心圆结构，12.00秒展示面已变成光滑面，结构锚点没有保留下来；深色布和外底操作主线保留。",
           "limitations": "同类厨房案例；原因未做生成A/B验证，不能声称跨品类效果已证明。",
           "category": "厨房清洁／锅外底／气雾罐换尖嘴瓶"
         },
         {
-          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/9#issuecomment-7007712466",
+          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/9#issuecomment-7008096930",
           "outcome": "not_reported",
           "evidence": "原片3为浅色外锅身，生成片以银色金属锅身呈现；抱怨、女方接锅操作、男方惊讶的主线仍保留。",
           "limitations": "同类厨房案例；原因未做生成A/B验证，不能声称跨品类效果已证明。",
