@@ -168,7 +168,10 @@ class FidelityTest(unittest.TestCase):
 
     def test_product_use_across_domains_without_scene_rewrites(self):
         for field, before, after in [('contact_surface', 'inside', 'outside_bottom'),
+                                     ('contact_surface', 'fabric', 'leather'),
                                      ('application_site', 'skin', 'hair'),
+                                     ('application_site', 'wrist', 'ankle'),
+                                     ('application_site', 'tabletop', 'car_air_vent'),
                                      ('dispensing_method', 'aerosol', 'squeeze_nozzle')]:
             with self.subTest(field=field):
                 data = self.sample([('use', {field: before})])
