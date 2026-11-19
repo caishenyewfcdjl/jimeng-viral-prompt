@@ -105,6 +105,17 @@ def collect(repo):
     return records
 
 
+def retire_legacy_proposals(repo):
+    legacy_body = '自动汇总已授权案例中的候选规则。仅提交提案文档，正式 skill 未改变。\n\n合并提案不代表规则已验证；采纳需要单独实现、跨题材评价及维护者审核。'
+    retired = []
+    for old in pages(repo, 'pulls?state=open&per_page=100'):
+        if (old.get('draft') is True and re.fullmatch(r'codex/learning-[a-f0-9]{16}', old.get('head', {}).get('ref', ''))
+                and old.get('body') == legacy_body):
+            api(repo, 'pulls/' + str(old['number']), dict(state='closed'), 'PATCH')
+            retired.append(old['number'])
+    return retired
+
+
 def publish(repo, report):
     branch = 'codex/learning-inbox'
     existing = api(repo, 'pulls?state=open&head=' + repo.split('/')[0] + ':' + branch)
@@ -112,7 +123,7 @@ def publish(repo, report):
         for old in existing:
             if old.get('draft') is True and '<!-- skill-learning-rolling-v1 -->' in (old.get('body') or ''):
                 api(repo, 'pulls/' + str(old['number']), dict(state='closed'), 'PATCH')
-        return {'status': 'no_candidates'}
+        return {'status': 'no_candidates', 'retired': retire_legacy_proposals(repo)}
     # Candidate text is inert JSON in a review-only PR, never source code or workflow input.
     content = '# 自动学习候选提案\n\n状态：待跨题材验证和维护者审核，未修改正式规则。\n\n'
     content += '审核须核对原始证据、与现有规则冲突、保留案例的新旧效果及实际生成费用授权。\n'
@@ -144,12 +155,7 @@ def publish(repo, report):
     else:
         result = api(repo, 'pulls', dict(title=title, head=branch, base='main', body=body, draft=True), 'POST')
     # Retire only unchanged legacy drafts created by this script, never arbitrary PRs.
-    retired = []
-    for old in pages(repo, 'pulls?state=open&per_page=100'):
-        if (old.get('draft') is True and re.fullmatch(r'codex/learning-[a-f0-9]{16}', old.get('head', {}).get('ref', ''))
-                and old.get('body') == body.split('\n\n<!--')[0]):
-            api(repo, 'pulls/' + str(old['number']), dict(state='closed'), 'PATCH')
-            retired.append(old['number'])
+    retired = retire_legacy_proposals(repo)
     return {'status': 'proposal_updated' if changed else 'existing_proposal', 'url': result['html_url'], 'retired': retired}
 
 

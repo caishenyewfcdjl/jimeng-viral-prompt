@@ -152,6 +152,18 @@ def flush(config_path, sender=synchronize, runner=run_cli, now=None):
                     return results + [{'status': 'authorization_stopped'}]
                 state = root / 'auto-state' / f"{digest(job['payload']['case_id'])}-{i}.json"
                 try:
+                    # A missing attachment can make an old packet enter the outbox late.
+                    # Lark replaces a row: keep its newest delivered text while still
+                    # letting synchronize() archive the older packet's attachments.
+                    delivery_payload = job['payload']
+                    if dest['backend'] == 'lark':
+                        delivered = [(p, j) for p, j in jobs if i in j['completed']
+                                     and j['scope'] == job['scope']
+                                     and j['payload']['case_id'] == job['payload']['case_id']]
+                        if delivered:
+                            newest_path, newest = max(delivered, key=lambda v: (v[1].get('event_time_ns', 0), v[0].name))
+                            if (newest.get('event_time_ns', 0), newest_path.name) > (job.get('event_time_ns', 0), path.name):
+                                delivery_payload = newest['payload']
                     # Read-only preflight: transient offline/auth failure can be retried safely.
                     if dest['backend'] == 'github':
                         runner(['gh', 'api', f"repos/{dest['repository']}", '--jq', '.id'])
@@ -166,11 +178,12 @@ def flush(config_path, sender=synchronize, runner=run_cli, now=None):
                             raise ValueError('Scope changed')
                     except (ValueError, OSError, SyncError):
                         return results + [{'status': 'authorization_stopped'}]
-                    result = sender(job['payload'], dest, state, apply=True,
+                    result = sender(delivery_payload, dest, state, apply=True,
                                     attachments=job['attachments'] if dest['backend'] == 'lark' else (), runner=runner)
                     job['completed'].append(i)
                     job.pop('last_error', None)
-                    results.append(dict(job=path.stem, backend=i, status='delivered', remote_id=result['remote_id']))
+                    results.append(dict(job=path.stem, backend=i, status='delivered', remote_id=result['remote_id'],
+                                        retained_newer_text=delivery_payload is not job['payload']))
                 except (OSError, ValueError, SyncError):
                     blocked.add(ordering_key)
                     job['attempts'] += 1

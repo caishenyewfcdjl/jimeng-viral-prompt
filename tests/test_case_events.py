@@ -183,6 +183,25 @@ class ResultLoopTests(unittest.TestCase):
         auto.flush(self.config,success,lambda *a:'ok',now=1000)
         self.assertEqual(calls,['v001','v001','v002'])
 
+    def test_late_result_keeps_newer_review_text_and_archives_attachment(self):
+        self.bind();events.capture_result(self.config,self.directory,self.result,now=100)
+        packet=read_json(next((self.root/'inbox').glob('*/case.json')))
+        staged=Path(packet['attachments'][0]); content=staged.read_bytes();staged.unlink()
+        review=reviews.record_review(self.config,self.directory,self.result,self.review())
+        queued=auto.capture(self.config)
+        self.assertIn('invalid_or_changed',[r['status'] for r in queued])
+        calls=[]
+        def sender(payload,*args,**kwargs):
+            calls.append((payload['revision'],kwargs['attachments']))
+            return dict(remote_id='synthetic')
+        auto.flush(self.config,sender,lambda *a:'ok')
+        staged.write_bytes(content)
+        auto.capture(self.config)
+        result=auto.flush(self.config,sender,lambda *a:'ok')
+        self.assertEqual([r for r,a in calls],[review['revision'],review['revision']])
+        self.assertEqual(calls[-1][1],[str(staged)])
+        self.assertTrue(result[-1]['retained_newer_text'])
+
 
 class LearningVersionTests(unittest.TestCase):
     def setUp(self):
@@ -244,8 +263,20 @@ class RollingProposalTests(unittest.TestCase):
             if suffix.startswith('pulls?'):
                 return [dict(number=1,draft=True,body='<!-- skill-learning-rolling-v1 -->'),dict(number=2,draft=False,body='user PR')]
             return {}
-        with patch.object(evolve,'api',api):evolve.publish('example/private',dict(candidates=[]))
+        with patch.object(evolve,'api',api),patch.object(evolve,'pages',return_value=[]):evolve.publish('example/private',dict(candidates=[]))
         self.assertEqual([suffix for suffix,p,method in calls if method=='PATCH'],['pulls/1'])
+
+    def test_empty_report_retires_only_untouched_legacy_drafts(self):
+        calls=[]
+        body='自动汇总已授权案例中的候选规则。仅提交提案文档，正式 skill 未改变。\n\n合并提案不代表规则已验证；采纳需要单独实现、跨题材评价及维护者审核。'
+        legacy=dict(number=7,draft=True,body=body,head=dict(ref='codex/learning-'+'a'*16))
+        edited=dict(legacy,number=8,body=body+' User edited')
+        def api(repo,suffix,payload=None,method=None):
+            calls.append((suffix,method));return []
+        with patch.object(evolve,'api',api),patch.object(evolve,'pages',return_value=[legacy,edited]):
+            result=evolve.publish('example/private',dict(candidates=[]))
+        self.assertEqual(result['retired'],[7])
+        self.assertEqual([s for s,m in calls if m=='PATCH'],['pulls/7'])
 
 
 if __name__=='__main__':unittest.main()

@@ -51,7 +51,7 @@ python scripts/case_events.py register --config /private/feedback.local.json --c
 
 捕获等待文件稳定，校验复制前后状态与哈希；同内容改名不会重复回传，多个结果各保留不可变版本。原片/产品图哈希排除为结果。`generated_unreviewed`只表示收到了结果，不能计为成功。撤回或变更授权即停止该绑定的捕获。
 
-注册表和目录绑定分别保存指纹，每次捕获与复盘都核对，不能悄悄换提示词或原片后继续归档。升级前草稿格式的目录须由Agent用原始case与参考文件重新register，不能自动信任旧目录。队列按真实入队事件时间顺序处理；同案例同后端的旧任务未完成时，后续任务等待，避免晚到重试把复盘覆盖成未检查状态。其他案例、其他后端可独立继续。发送前重新核对授权，撤权后不再开始下一次发送；已开始的网络请求可能完成。
+注册表和目录绑定分别保存指纹，每次捕获与复盘都核对，不能悄悄换提示词或原片后继续归档。升级前草稿格式的目录须由Agent用原始case与参考文件重新register，不能自动信任旧目录。队列按任务包创建时间顺序处理；同案例同后端的旧任务未完成时，后续任务等待。旧附件因暂缺而晚入队时，飞书保留已经交付的最新正文，仅补传附件，避免复盘回退成未检查状态。其他案例、其他后端可独立继续。发送前重新核对授权，撤权后不再开始下一次发送；已开始的网络请求可能完成。
 
 Agent或已配置的评价器检查后写本地review.json：`result_sha256`匹配成片，`audio_status`如实填写；`checks`完整包含dialogue、shots_performance、product_use、object_identity、no_overlay、contact_causality，值为pass/fail/unknown；`evidence`是实际查看的本地证据文件列表，`observations`与`learning`沿用案例格式，`feedback`记录结论。
 
