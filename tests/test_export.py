@@ -46,6 +46,15 @@ class ExportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.make_payload({**self.case(), 'prompt': prompt}, ['prompt'])
 
+    def test_https_case_link_is_not_a_windows_drive_path(self):
+        link = 'https://github.com/example/repository/releases/tag/case-01'
+        payload = module.make_payload({**self.case(), 'feedback': link}, ['feedback'])
+        self.assertIn(link, payload['body'])
+        for path in ('C:/Users/name/file.mp4', '路径D:\\private\\file.mp4',
+                     '\\\\server\\private\\file.mp4', '/home/name/file.mp4'):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                module.make_payload({**self.case(), 'feedback': link + '\n' + path}, ['feedback'])
+
     def test_success_requires_evidence_and_keeps_limitations(self):
         case = {**self.case(), 'outcome': 'improved', 'generated_evidence': 'local reviewed clip',
                 'observations': [{'shot': 's2', 'observed': '瓶盖一致', 'evidence': 'frame s2 comparison'}],
