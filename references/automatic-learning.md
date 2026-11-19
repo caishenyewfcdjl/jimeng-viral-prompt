@@ -68,7 +68,11 @@ python scripts/auto_feedback.py run --config /private/feedback.local.json
 
 `learning_versions.py activate --root ... --version <24位版本号>`只启用已验证且指纹完整的本地学习快照；`learning_versions.py rollback --root ...`回到上一个有效版本。该指针管理评价数据版本，不会执行候选文本、改写SKILL.md或自行发布GitHub。正式规则仍须实现、测试并通过可信发布流程；未配置后台AI时自动化止于收集和候选提案。
 
-后台AI可采用GitHub Models或其他具备所需图像/音频能力的服务，GitHub Actions只是运行位置。启用模型需要独立配置访问权限、隐私范围和预算；现有反馈授权不能当成任意第三方AI调用授权。默认不调用外部模型，也不把纯文本候选归并称为AI看成片。
+后台AI须接入当前可用且具备所需图像/音频能力的服务；GitHub Actions只是运行位置，不提供默认模型。先按官方资料核对服务存续、模型输入能力、账号权限、免费额度和超额计费规则；目录可读不等于推理权限或可用额度，未查到剩余额度时明确记为未知。用户要求「先检查、不付费」时只做只读检查，不用推理请求试额度，不启用付费或切换到其他服务。
+
+2026-11-19核对：[GitHub官方停服说明](https://docs.github.com/en/github-models)确认GitHub Models已于2026-07-30全面停服，模型目录、推理API、BYOK均不可用。不得继续推荐或配置这一旧服务，也不能把GitHub Copilot视为相同的API或免费额度；其他服务需重新核实。
+
+启用模型需要独立配置访问权限、隐私范围和预算；现有反馈授权不能当成任意第三方AI调用授权。默认不调用外部模型，也不把纯文本候选归并称为AI看成片。
 
 ## 后台执行与重试
 
