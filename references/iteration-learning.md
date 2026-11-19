@@ -6,6 +6,10 @@
 
 关联原片、实际使用的提示词版本、生成结果、模型及参数、用户反馈。比较相同事件；如果生成时长不同，按动作节点对齐，不强行把相同秒数当相同镜头。缺少成片时可以分析提示词风险，但不能诊断未看到的生成缺陷。
 
+先读媒体元数据，不从文件名判断实际时长、分辨率或脚本版本。用户说「整体不错」记录为整体满意反馈，不自动等于每个维度通过。缺少实际提交的提示词时明确写「实际提示词未留存」，仍能做原片/成片对照，但不能归因于某一句提示词或伪造完整生成链路。声音只有ASR时保留`asr_unverified`，不因词义大致相符宣称语气、停顿和口型均已验收。
+
+自动捕获成片用`generated_unreviewed`；已检查部分维度但仍有未知项用`reviewed_partial`。这两种都需要生成证据与观察记录，都不等于验收成功。有明确差异用`mixed`或`failed`；只有符合案例导出契约的明确确认才用`accepted`。
+
 逐镜记录：
 
 | 项目 | 应记录内容 |
@@ -44,7 +48,7 @@
 
 使用 `python scripts/export_case.py --input <case.json> --output <本地案例目录>`。`case_id` 和 `revision` 使用安全的小写标识，同一案例的每次迭代分配新 revision；已有版本不覆盖。
 
-`title`、`prompt`、`target_model` 为非空文本。`outcome` 取 `not_generated`、`failed`、`mixed`、`improved`、`accepted`；`accepted` 仅用于用户明确接受，或用户事先授权的验收标准已满足，不能由结构测试通过自动得出，也不代表经营效果。必须按 [案例导出](case-export.md) 填写 `acceptance.basis` 与 `acceptance.evidence`。生成过结果的状态需要 `generated_evidence` 与非空观察列表，没生成就使用 `not_generated`。
+`title`、`prompt`、`target_model` 为非空文本。`outcome` 取 `not_generated`、`generated_unreviewed`、`reviewed_partial`、`failed`、`mixed`、`improved`、`accepted`；`accepted` 仅用于用户明确接受，或用户事先授权的验收标准已满足，不能由结构测试通过自动得出，也不代表经营效果。必须按 [案例导出](case-export.md) 填写 `acceptance.basis` 与 `acceptance.evidence`。生成过结果的状态需要 `generated_evidence` 与非空观察列表，没生成就使用 `not_generated`。
 
 `observations` 每条包含 `shot`、`observed`、`evidence` 文本，可追加 `hypothesis`，保持观察和归因分离。`learning` 每条包含非空 `rule`、`evidence`、`limitations` 和分级 `type`：
 
@@ -55,6 +59,7 @@
 | 模板改进 | `reference_update` |
 | 回归案例 | `regression_case` |
 | 工具改进 | `tooling` |
+| 撤回该案例之前的候选 | `withdrawal` |
 
 导出包含 `case.json`、`learning.md`、`share-payload.json`、`manifest.json`，不复制媒体。可把其他私有上下文保留在本地 case.json。准备对外版本时，通过重复 `--share-field <字段>` 明确选择内容；默认不分享 prompt。生成共享包不等于实际上传授权。
 

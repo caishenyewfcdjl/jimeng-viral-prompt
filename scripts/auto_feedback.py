@@ -62,7 +62,7 @@ def package(case, config):
     return payload
 
 
-def enqueue(case, config_path, attachments=()):
+def enqueue(case, config_path, attachments=(), event_time_ns=None):
     config = configuration(config_path)
     payload = package(case, config)
     files = [str(Path(p).resolve(strict=True)) for p in attachments]
@@ -78,12 +78,16 @@ def enqueue(case, config_path, attachments=()):
     key = digest(payload['case_id'] + '/' + payload['revision'])
     target = outbox / (key + '.json')
     job = dict(payload=payload, attachments=files, media_sha256=media, scope=config['scope_sha256'],
-               completed=[], attempts=0, retry_at=0)
+               completed=[], attempts=0, retry_at=0,
+               event_time_ns=time.time_ns() if event_time_ns is None else event_time_ns)
     with state_lock(outbox / 'queue'):
         if target.exists():
             previous = read_json(target)
             if any(previous.get(k) != job[k] for k in ('payload', 'attachments', 'media_sha256', 'scope')):
                 raise ValueError('Case revision changed; create a new revision')
+            if 'event_time_ns' not in previous:
+                previous['event_time_ns'] = job['event_time_ns']
+                save_json(target, previous)
         else:
             save_json(target, job)
     return target
@@ -123,18 +127,43 @@ def flush(config_path, sender=synchronize, runner=run_cli, now=None):
     now = time.time() if now is None else now
     results = []
     with state_lock(root / 'auto-flush'):
-        for path in sorted((root / 'auto-outbox').glob('*.json')):
-            job = read_json(path)
+        jobs = [(p, read_json(p)) for p in (root / 'auto-outbox').glob('*.json')]
+        blocked = set()
+        for path, job in sorted(jobs, key=lambda item: (item[1].get('event_time_ns', 0), item[0].name)):
             if job['scope'] != config['scope_sha256']:
                 results.append({'job': path.stem, 'status': 'scope_changed'})
                 continue
             if job['retry_at'] > now:
+                blocked.update((job['payload']['case_id'], i) for i in range(len(config['destinations']))
+                               if i not in job['completed'])
                 continue
             for i, dest in enumerate(config['destinations']):
                 if i in job['completed']:
                     continue
+                ordering_key = (job['payload']['case_id'], i)
+                if ordering_key in blocked:
+                    results.append(dict(job=path.stem, backend=i, status='blocked_by_earlier_event'))
+                    continue
+                try:
+                    current = configuration(config_path)
+                    if current['scope_sha256'] != config['scope_sha256']:
+                        raise ValueError('Scope changed')
+                except (ValueError, OSError, SyncError):
+                    return results + [{'status': 'authorization_stopped'}]
                 state = root / 'auto-state' / f"{digest(job['payload']['case_id'])}-{i}.json"
                 try:
+                    # A missing attachment can make an old packet enter the outbox late.
+                    # Lark replaces a row: keep its newest delivered text while still
+                    # letting synchronize() archive the older packet's attachments.
+                    delivery_payload = job['payload']
+                    if dest['backend'] == 'lark':
+                        delivered = [(p, j) for p, j in jobs if i in j['completed']
+                                     and j['scope'] == job['scope']
+                                     and j['payload']['case_id'] == job['payload']['case_id']]
+                        if delivered:
+                            newest_path, newest = max(delivered, key=lambda v: (v[1].get('event_time_ns', 0), v[0].name))
+                            if (newest.get('event_time_ns', 0), newest_path.name) > (job.get('event_time_ns', 0), path.name):
+                                delivery_payload = newest['payload']
                     # Read-only preflight: transient offline/auth failure can be retried safely.
                     if dest['backend'] == 'github':
                         runner(['gh', 'api', f"repos/{dest['repository']}", '--jq', '.id'])
@@ -144,12 +173,19 @@ def flush(config_path, sender=synchronize, runner=run_cli, now=None):
                     for filename, sha in job.get('media_sha256', {}).get(str(i), {}).items():
                         if hashlib.sha256(Path(filename).read_bytes()).hexdigest() != sha:
                             raise ValueError('Queued media changed')
-                    result = sender(job['payload'], dest, state, apply=True,
+                    try:
+                        if configuration(config_path)['scope_sha256'] != config['scope_sha256']:
+                            raise ValueError('Scope changed')
+                    except (ValueError, OSError, SyncError):
+                        return results + [{'status': 'authorization_stopped'}]
+                    result = sender(delivery_payload, dest, state, apply=True,
                                     attachments=job['attachments'] if dest['backend'] == 'lark' else (), runner=runner)
                     job['completed'].append(i)
                     job.pop('last_error', None)
-                    results.append(dict(job=path.stem, backend=i, status='delivered', remote_id=result['remote_id']))
+                    results.append(dict(job=path.stem, backend=i, status='delivered', remote_id=result['remote_id'],
+                                        retained_newer_text=delivery_payload is not job['payload']))
                 except (OSError, ValueError, SyncError):
+                    blocked.add(ordering_key)
                     job['attempts'] += 1
                     job['retry_at'] = now + min(3600, 30 * 2 ** min(job['attempts'], 7))
                     job['last_error'] = 'Delivery deferred; inspect authentication, media or pending receipt locally'
@@ -163,12 +199,12 @@ def capture(config_path):
     inbox = Path(config['inbox']).resolve()
     result = []
     # Only task packets under the explicit inbox, never the user's general files/downloads.
-    for path in sorted(inbox.glob('*/case.json')):
+    for path in sorted(inbox.glob('*/case.json'), key=lambda p: (p.stat().st_mtime_ns, str(p))):
         if not path.resolve().is_relative_to(inbox):
             continue
         try:
             packet = read_json(path)
-            enqueue(packet['case'], config_path, packet.get('attachments', []))
+            enqueue(packet['case'], config_path, packet.get('attachments', []), event_time_ns=path.stat().st_mtime_ns)
             result.append({'task': path.parent.name, 'status': 'queued'})
         except (ValueError, OSError, KeyError, SyncError):
             result.append({'task': path.parent.name, 'status': 'invalid_or_changed'})
@@ -201,7 +237,8 @@ def main():
             result = {'queued': enqueue(read_json(args.case), args.config, args.attachment).name}
         elif args.action in ('run', 'watch'):
             while True:
-                result = {'capture': capture(args.config), 'delivery': flush(args.config)}
+                from case_events import scan
+                result = {'results': scan(args.config), 'capture': capture(args.config), 'delivery': flush(args.config)}
                 save_json(args.config.resolve().parent / 'auto-status.local.json', {'last_run': int(time.time()), **result})
                 print(json.dumps(result, ensure_ascii=False), flush=True)
                 if args.action == 'run': return

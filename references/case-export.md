@@ -27,9 +27,11 @@
 
 `case_id` 与 `revision` 使用小写字母、数字、短横线或下划线，以字母或数字开头，最长80字符。case_id跨轮次保持不变；提示词或观察变化时增加revision。
 
-`outcome` 可为 `not_generated / failed / mixed / improved / accepted`。除not_generated外都必须提供生成证据和观察；证据字段不是自动验收，Agent仍须实际读取。learning.type 可为 `prompt_change / candidate_rule / reference_update / regression_case / tooling`，每条必须带依据和适用局限。
+`outcome` 可为 `not_generated / generated_unreviewed / reviewed_partial / failed / mixed / improved / accepted`。除not_generated外都必须提供生成证据和观察；generated_unreviewed表示收到但未评价，reviewed_partial表示部分维度已核对而仍有未知项，两者都不是成功。证据字段不是自动验收，Agent仍须实际读取。learning.type 可为 `prompt_change / candidate_rule / reference_update / regression_case / tooling`，每条必须带依据和适用局限。
 
 `accepted` 仅用于用户明确接受，或用户事先授权的验收标准已满足。必须补充 `acceptance` 对象：`basis` 为 `user_confirmed` 或 `authorized_criteria`，`evidence` 为相应原话/标准与通过证据。结构校验通过不等于用户接受。
+
+发现先前学习结论错误时，新增learning条目`type: withdrawal`，使用与原候选完全相同的rule文本，写出撤回依据与局限；不覆盖旧版本。普通的learning空数组只表示本版本没有新学习，不隐式撤销历史候选。
 
 其他字段如原片路径、产品资料、原始转录可存入本地case.json，但不属于分享字段。自动学习还可由用户选择共享outcome、skill_version、generation_parameters；未选就不会上传。文件中不要保存账号密钥。
 
