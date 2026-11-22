@@ -67,3 +67,21 @@ python scripts/paired_review.py --reference 原片证据/manifest.json --result 
 文案/说话人、切镜节奏、景别运镜、表演、产品使用、物体连续性、叠字、声音和主体/背景一致性分别审阅。静态采样无法证明全片无字幕、口型准确或动作持续稳定。所有项目初始 `unreviewed`，没有自动成功、综合分或规则激活。
 
 对照文件只留在本地任务目录。完成真实审阅后，用现有 `review_events.py` 记录有证据的观察，再进入已授权的反馈闭环；生成对照页本身不产生成功案例或发布新规则。
+
+## 2026-11-23 用户指定七项目专项核对
+
+以下为固定提交的能力对照。全部新增代码和规范独立编写，没有捆绑或复制这些仓库的实现、提示词模板、宣传、作者信息或许可证文件。表中许可证仅说明核查到的上游状态，不改变其权利，也不是本项目新增协议。许可证未声明的项目不直接复制实现；CC-BY 内容不作删署名转载。
+
+| 项目 / 固定提交 | 上游许可 / 最近推送 | 适用能力及落地 | 未迁移的默认行为 |
+|---|---|---|---|
+| [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video/tree/a124acd4a02b3a9b72b9e7dedca5d1bfcda2a7b8) | Apache-2.0 / 2026-11-22 | 逐条事实与推断分离、表演节拍、跨镜实体、分层索引、问题驱动补证据；独立实现 reverse_package.py，运动证据见 motion_probe.py | 整套制作方式分类器、生成路由、模型下载与云端 VLM；不把其分类准确率当提示词还原率 |
+| [zhengzhentao86/reverse-video-prompt](https://github.com/zhengzhentao86/reverse-video-prompt/tree/0f4ef647a1655f702a446e0ae8d688d8b6ccfb59) | MIT / 2026-07-17 | 主事件、摄影关系、人数、物理接触、音画同步与版本反馈；复用已有严格规范，本轮补字段级 revise_plan.py | 强制销售开头、添加证明镜头、猜台词、简化原剧情、个人推广与预设回传目标 |
+| [LunarXuan/video-prompt-reverse](https://github.com/LunarXuan/video-prompt-reverse/tree/a36d41e109218bb016a5cf0fbfa2ca1168628bfb) | 未声明 / 2026-09-04 | 证据链接逐镜规格、关键锚点追踪、按同一事实表导出双语视觉描述；独立实现，不复制脚本 | 默认双语大报告、未经用户要求抽象或替换对白、固定其他模型时长和收费闭环 |
+| [gnipbao/minimax-h3-video-reverse-skill](https://github.com/gnipbao/minimax-h3-video-reverse-skill/tree/2fd1cc182606b81b69e0a9dca31c6cc7c2e973af) | MIT / 2026-10-02 | 观察/未知分流、动作证据门槛、初末态检查、事实到最终文本不丢锚点；review_first 仅按用户选择 | 默认先确认阻挡直出、H3 专用三字段和 I2V 每镜单任务要求不强加给即梦 |
+| [finnmckenty/seedance-prompter](https://github.com/finnmckenty/seedance-prompter/tree/2f6b36b9186e81dff9f79410eaf28001bae656b4) | 未声明 / 2026-10-14 | 上传素材顺序/用途绑定、镜头独立上下文、保留有效版本；assets 台账与字段级修订独立实现 | 浏览器 UI、API Key 存储、默认 Claude 或任何模型调用、把四格截图当完整视频理解 |
+| [heloraai/Seedance2.0-Prompt-Optimizer-skill](https://github.com/heloraai/Seedance2.0-Prompt-Optimizer-skill/tree/3311ecca8c1c303e63a0099c10923a930487bf58) | MIT / 2026-02-25 | 主体/相机/光色/声音分维度查漏；在现有观察表及 evidence-direction.md 中采用原片证据展开 | 强制询问风格时长、套风格模板、静默替换品牌与原文案、历史平台参数上限 |
+| [smixs/visual-skills](https://github.com/smixs/visual-skills/tree/61a60d317f0fa0c3dc98902e58a7cb178838ae3f) | CC-BY-4.0 / 2026-11-06 | 可执行景别/空间/身体动作描述、首末画面与镜内/跨段连续性；事实时段、实体 ID 与现有约束配合 | 新增环境压力/微动作/音效、导演风格参考、统一情绪弧、默认英文与过时平台限制 |
+
+REA Video 的 [评测说明](https://github.com/JuneYaooo/rea-video/blob/a124acd4a02b3a9b72b9e7dedca5d1bfcda2a7b8/eval/RESULTS.md)主要评价制作方式和真实素材识别；样本量、缓存与调参边界均有披露，陌生带货素材工具层存在明显误判，音效和音乐来源也有限制。本轮未复现其模型评测，因此不能借用其分数宣传本项目还原率。当前 PATH 的 rea 属另一项目 rea-agents；本轮有限目录、默认及分析 Python、uv 环境未找到可调用的 rea-video/videomd，不把同名命令当已安装。没有为此安装整套带模型下载的依赖。
+
+升级路径见[证据到导演描述](evidence-direction.md)、[局部修订](local-revision.md)和[运动证据](motion-probe.md)。本项目继续优先中文即梦直出；其他模型只在明确请求时从相同事实表适配当前界面，未提供收费生成集成。
