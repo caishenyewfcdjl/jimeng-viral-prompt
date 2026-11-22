@@ -19,6 +19,8 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 
 ## v2 能力
 
+2026-11-23 完成[用户指定七个同类项目的能力筛选](references/open-source-upgrades.md#2026-11-23-用户指定七项目专项核对)。新增[证据到逐镜提示词编译](references/evidence-direction.md)：首末态、动作时段、角色/道具 ID 与必保细节可追溯，推断不混入事实；产品图参考不会混进原片视频。可选英文视觉描述保留原语言台词；默认仍中文直出，不增加确认步骤。[局部修订](references/local-revision.md)只改声明字段，保留已有效版本。可选[运动证据](references/motion-probe.md)测图像平面变化，供核对运镜，不自动认定相机/主体运动或复刻成功。
+
 2026-11-23 接入[开源分析能力](references/open-source-upgrades.md)：可选 PySceneDetect 自适应切镜、关键时点补帧、已有 WhisperX/Whisper 转录导入，以及原片/成片按事件对齐的并排联系表。严格文案与换品范围继续保留；这些工具生成可核对证据，不自行判定成片成功。可选分析依赖单独安装 `python -m pip install -r requirements-analysis.txt`，未安装时保留原 FFmpeg 路径；无需模型调用。
 
 2026-11-22 增加[最终交付检查](references/prompt-contract.md)与[团队需求到成片关联](references/demand-to-result.md)。明确授权的新文案、换人和换场景按单句/单字段校验。已核对计划渲染出可复制提示词，并检查最终全文、说话人、跨镜画外音和台词密度。飞书需求可经 lark-cli 增量导入本地案例库，保存需求版本、差异、附件指纹及原片关联；历史实际提交版本缺失时保留待核实。
