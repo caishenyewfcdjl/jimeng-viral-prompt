@@ -19,6 +19,8 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 
 ## v2 能力
 
+2026-11-23 接入[开源分析能力](references/open-source-upgrades.md)：可选 PySceneDetect 自适应切镜、关键时点补帧、已有 WhisperX/Whisper 转录导入，以及原片/成片按事件对齐的并排联系表。严格文案与换品范围继续保留；这些工具生成可核对证据，不自行判定成片成功。可选分析依赖单独安装 `python -m pip install -r requirements-analysis.txt`，未安装时保留原 FFmpeg 路径；无需模型调用。
+
 2026-11-22 增加[最终交付检查](references/prompt-contract.md)与[团队需求到成片关联](references/demand-to-result.md)。明确授权的新文案、换人和换场景按单句/单字段校验。已核对计划渲染出可复制提示词，并检查最终全文、说话人、跨镜画外音和台词密度。飞书需求可经 lark-cli 增量导入本地案例库，保存需求版本、差异、附件指纹及原片关联；历史实际提交版本缺失时保留待核实。
 
 `scripts/install_intake_task.ps1 -Config <source.local.json> -Python <python.exe>` 可安装当前用户登录期间每 30 分钟采集的任务。配置仅保存在各自本机，读取范围由授权指定。现有自动回传与学习版本功能继续使用其独立配置。文本一致性检查、人工视听复盘和实际成片效果分别验收。

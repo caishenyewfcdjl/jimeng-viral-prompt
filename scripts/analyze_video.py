@@ -1,11 +1,13 @@
 """Build local sampling evidence. No uploads, transcription or semantic claims."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import re
 import shutil
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
@@ -18,13 +20,13 @@ def run(command):
     return result
 
 
-def sample_times(duration, cuts, dense_step=0.25, step=0.5):
-    if not all(math.isfinite(v) and v > 0 for v in (duration, dense_step, step)):
+def sample_times(duration, cuts, dense_step=0.25, step=0.5, focus_times=(), tail_margin=0.06):
+    if not all(math.isfinite(v) and v > 0 for v in (duration, dense_step, step, tail_margin)):
         raise ValueError('duration and intervals must be finite and positive')
     # Refuse unreasonable schedules before allocating them.
     if duration / step + min(duration, 3) / dense_step > 10000:
         raise ValueError('Sampling schedule too large')
-    last = max(0, duration - 0.06)
+    last = max(0, duration - tail_margin)
     times = {0.0, round(last, 4)}
     t = 0.0
     while t < duration:
@@ -33,7 +35,44 @@ def sample_times(duration, cuts, dense_step=0.25, step=0.5):
     for cut in cuts:
         for offset in (-0.08, 0.08):
             times.add(round(max(0, min(last, cut + offset)), 4))
+    for moment in focus_times:
+        if isinstance(moment, bool) or not isinstance(moment, (int, float)) or not math.isfinite(moment) or not 0 <= moment <= duration:
+            raise ValueError('Focus times must be finite timestamps within the video')
+        for offset in (-0.04, 0, 0.04):
+            times.add(round(max(0, min(last, moment + offset)), 4))
     return sorted(times)
+
+
+def detect_cuts(source, duration, args):
+    """Call the optional upstream API; never label detector output verified cuts."""
+    requested = args.detector
+    available = importlib.util.find_spec('scenedetect') is not None
+    if requested == 'pyscenedetect' or (requested == 'auto' and available):
+        if not available:
+            raise ValueError('Optional detector missing; install requirements-analysis.txt or select --detector ffmpeg')
+        from scenedetect import AdaptiveDetector, __version__, detect
+        if __version__ != '0.7.3':
+            raise ValueError('Unsupported scenedetect version; install the tested 0.7.3 pin or select ffmpeg')
+        scenes = detect(str(source), AdaptiveDetector(
+            adaptive_threshold=args.adaptive_threshold,
+            min_scene_len=args.min_scene_seconds,
+            min_content_val=args.min_content_val), start_in_scene=True)
+        cuts = sorted({float(start.seconds) for start, _ in scenes
+                       if 0 < float(start.seconds) < duration})
+        info = dict(requested=requested, backend='pyscenedetect-adaptive', version=__version__,
+                    parameters=dict(adaptive_threshold=args.adaptive_threshold,
+                                    min_scene_seconds=args.min_scene_seconds,
+                                    min_content_val=args.min_content_val))
+    else:
+        detection = run(['ffmpeg', '-hide_banner', '-i', str(source), '-an', '-vf',
+                         f"select='gt(scene,{args.scene_threshold})',showinfo", '-f', 'null', '-'])
+        cuts = sorted({float(t) for t in re.findall(r'pts_time:([0-9.]+)', detection.stderr)
+                       if 0 < float(t) < duration})
+        info = dict(requested=requested, backend='ffmpeg-scene',
+                    parameters=dict(scene_threshold=args.scene_threshold))
+        if requested == 'auto':
+            info['fallback_reason'] = 'Optional scenedetect package not installed'
+    return cuts, info
 
 
 def analyze(args):
@@ -51,11 +90,21 @@ def analyze(args):
     duration = float(video.get('duration') or metadata['format']['duration'])
     if not math.isfinite(duration) or duration <= 0 or duration > args.max_duration:
         raise ValueError('Duration outside requested limit; segment long material or set --max-duration')
-    detection = run(['ffmpeg', '-hide_banner', '-i', str(source), '-an', '-vf',
-                     f"select='gt(scene,{args.scene_threshold})',showinfo", '-f', 'null', '-'])
-    cuts = sorted({float(t) for t in re.findall(r'pts_time:([0-9.]+)', detection.stderr)
-                   if 0 < float(t) < duration})
-    times = sample_times(duration, cuts, args.dense_step, args.step)
+    cuts, detector = detect_cuts(source, duration, args)
+    focus = json.loads(Path(args.focus_times).read_text(encoding='utf-8-sig')) if args.focus_times else []
+    if not isinstance(focus, list):
+        raise ValueError('Focus-times file must contain a JSON array')
+    # Seeking beyond the last frame yields no JPEG, e.g. duration-.06 at 10 fps.
+    tail_margin = .06
+    for rate in (video.get('avg_frame_rate'), video.get('r_frame_rate')):
+        try:
+            fps = float(Fraction(rate))
+            if math.isfinite(fps) and fps > 0:
+                tail_margin = max(.06, 1 / fps)
+                break
+        except (ValueError, TypeError, ZeroDivisionError):
+            continue
+    times = sample_times(duration, cuts, args.dense_step, args.step, focus, tail_margin)
     if len(times) > args.max_frames:
         raise ValueError(f'{len(times)} frames exceed --max-frames; adjust sampling or segment input')
     out.mkdir(parents=True, exist_ok=True)
@@ -67,7 +116,10 @@ def analyze(args):
     manifest = {'status': 'running', 'source': str(source), 'source_sha256': digest.hexdigest(),
                 'duration': duration, 'width': video['width'], 'height': video['height'],
                 'candidate_cuts': cuts, 'cuts_verified': False,
+                'detector': detector,
+                'focus_times': focus,
                 'audio_status': 'unavailable', 'sampling_times_are_approximate': True,
+                'sampling_tail_margin_seconds': tail_margin,
                 'frames': [], 'contact_sheets': []}
     def save():
         (out / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -117,12 +169,19 @@ def main():
     parser.add_argument('--input', required=True)
     parser.add_argument('--output', required=True)
     parser.add_argument('--scene-threshold', type=float, default=0.3)
+    parser.add_argument('--detector', choices=['auto', 'ffmpeg', 'pyscenedetect'], default='auto')
+    parser.add_argument('--adaptive-threshold', type=float, default=3.0)
+    parser.add_argument('--min-scene-seconds', type=float, default=0.12)
+    parser.add_argument('--min-content-val', type=float, default=15.0)
+    parser.add_argument('--focus-times', help='Local JSON array of speech/action timestamps needing closer evidence')
     parser.add_argument('--dense-step', type=float, default=0.25)
     parser.add_argument('--step', type=float, default=0.5)
     parser.add_argument('--max-frames', type=int, default=300)
     parser.add_argument('--max-duration', type=float, default=60)
     args = parser.parse_args()
-    if not 0 < args.scene_threshold < 1 or args.max_frames < 1 or not math.isfinite(args.max_duration) or args.max_duration <= 0:
+    if (not 0 < args.scene_threshold < 1 or args.max_frames < 1
+            or not all(math.isfinite(v) and v > 0 for v in
+                       (args.max_duration, args.adaptive_threshold, args.min_scene_seconds, args.min_content_val))):
         parser.error('Invalid threshold or limits')
     try:
         analyze(args)
