@@ -87,6 +87,50 @@ def check(data, base):
     def evidence(paths):
         return (isinstance(paths, list) and bool(paths) and
                 all(isinstance(p, str) and (base / p).is_file() for p in paths))
+    # Explicit user edits override only the named line or shot field.
+    # Evidence is reviewed separately; file existence is not proof of authorization.
+    overrides = {}
+    edits = data.get('user_edits', [])
+    if not isinstance(edits, list):
+        fail('user_edits must be list')
+        edits = []
+    for edit in edits:
+        if (not isinstance(edit, dict) or not isinstance(edit.get('id'), str)
+                or edit.get('kind') not in ('line', 'shot')
+                or not isinstance(edit.get('path'), list)
+                or not edit['path'] or not all(isinstance(k, str) for k in edit['path'])
+                or not edit.get('request_quote') or not evidence(edit.get('evidence'))
+                or 'source' not in edit or 'target' not in edit
+                or isinstance(edit['source'], (dict, list)) or isinstance(edit['target'], (dict, list))):
+            fail('user edit requires exact scope, request quote and evidence')
+            continue
+        key = (edit['kind'], edit['id'], tuple(edit['path']))
+        if key in overrides:
+            fail('duplicate user edit scope')
+        overrides[key] = edit
+    used_edits = set()
+
+    def apply_edits(kind, identity, original, expected):
+        result = copy.deepcopy(expected)
+        for key, edit in overrides.items():
+            if key[:2] != (kind, identity):
+                continue
+            path = key[2]
+            if kind == 'line' and path != ('text',):
+                fail(f'{identity}: line edit path must be text')
+                continue
+            before, after = original, result
+            try:
+                for part in path[:-1]:
+                    before, after = before[part], after[part]
+                if before[path[-1]] != edit['source']:
+                    raise ValueError('source mismatch')
+                after[path[-1]] = edit['target']
+                used_edits.add(key)
+                warnings.append(f'{identity}: explicit user edit evidence requires review')
+            except (KeyError, TypeError, ValueError):
+                fail(f'{identity}: user edit source/path mismatch')
+        return result
     mapping = {}
     replacements = data.get('brand_replacements')
     if not isinstance(replacements, list):
@@ -127,7 +171,8 @@ def check(data, base):
         else:
             ids.append(identity)
         source = line.get('source')
-        if not isinstance(source, str) or not source.strip() or line.get('target') != replace(source):
+        expected_line = apply_edits('line', identity, {'text': source}, {'text': replace(source)})
+        if not isinstance(source, str) or not source.strip() or line.get('target') != expected_line['text']:
             fail(f'{identity}: dialogue differs beyond exact brand replacement')
         if line.get('delivery') != 'speech':
             fail(f'{identity}: dialogue must be speech, never screen text')
@@ -166,7 +211,8 @@ def check(data, base):
             for name, states in objects.items():
                 if not isinstance(states, dict) or not all(isinstance(states.get(k), dict) and states[k] for k in ('start', 'end')):
                     fail(f'{identity}/{name}: explicit start and end states required')
-        if target != expected_targets.get(identity):
+        expected_target = apply_edits('shot', identity, source, expected_targets.get(identity))
+        if target != expected_target:
             fail(f'{identity}: protected shot facts/states changed or leaked from another phase')
         if not evidence(shot.get('evidence')):
             fail(f'{identity}: shot evidence missing')
@@ -181,6 +227,8 @@ def check(data, base):
                 first_seen.append(ref)
     if first_seen != ids:
         fail('dialogue omitted or first-occurrence order changed')
+    if set(overrides) != used_edits:
+        fail('unused or invalid user edit scope')
     return errors, warnings
 
 
