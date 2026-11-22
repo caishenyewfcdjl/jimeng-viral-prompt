@@ -19,6 +19,10 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 
 ## v2 能力
 
+2026-11-22 增加[最终交付检查](references/prompt-contract.md)与[团队需求到成片关联](references/demand-to-result.md)。明确授权的新文案、换人和换场景按单句/单字段校验。已核对计划渲染出可复制提示词，并检查最终全文、说话人、跨镜画外音和台词密度。飞书需求可经 lark-cli 增量导入本地案例库，保存需求版本、差异、附件指纹及原片关联；历史实际提交版本缺失时保留待核实。
+
+`scripts/install_intake_task.ps1 -Config <source.local.json> -Python <python.exe>` 可安装当前用户登录期间每 30 分钟采集的任务。配置仅保存在各自本机，读取范围由授权指定。现有自动回传与学习版本功能继续使用其独立配置。文本一致性检查、人工视听复盘和实际成片效果分别验收。
+
 默认严格复刻：**爆款原文案只更换指定品牌名称，剧情、运镜、景别、时点、动作、表情神态不修改、不润色；疑似违规词不自动替换。生成画面严禁字幕、标题和其他叠加文案，仅保留实物包装原有标签。** 换品时先核对上传产品图的明确用途；若使用部位或出液结构不同，仅调整该部位与必要的朝向、接触、展示面，其他任何地方不改。真正受限的内容明确说明，不暗中改稿。
 
 多镜头使用逐镜状态和作用域检查，防止后段姿态、成品状态、工具或动作污染前段。文案和镜头台账可运行 `python scripts/check_fidelity.py <fidelity.json>` 校验。规则与格式见[严格复刻与镜头状态隔离](references/strict-replication.md)及[换品用途最小适配](references/product-substitution.md)。这能发现已记录的差异，不能保证生成模型零错误；还需对照原片和成片复核。

@@ -81,6 +81,34 @@ class FidelityTest(unittest.TestCase):
         data['lines'][0].update(source='A+ B', target='B C')
         self.assertFalse(module.check(data, self.base)[0])
 
+    def test_explicit_user_copy_and_local_shot_change(self):
+        data = self.sample([('intro', dict(holder='two_people'))])
+        data['lines'][0]['target'] = '用户指定的新台词。'
+        data['shots'][0]['target']['objects']['prop']['start']['holder'] = 'one_person'
+        data['user_edits'] = [
+            dict(kind='line', id='L1', path=['text'], source=data['lines'][0]['source'],
+                 target='用户指定的新台词。', request_quote='文案改成用户指定的新台词。', evidence=['frame.txt']),
+            dict(kind='shot', id='S0', path=['objects', 'prop', 'start', 'holder'],
+                 source='two_people', target='one_person', request_quote='锅不需要搬运的人', evidence=['frame.txt'])]
+        self.assertEqual(module.check(data, self.base)[0], [])
+        data['shots'][0]['target']['camera'] = 'unsolicited closeup'
+        self.assertTrue(module.check(data, self.base)[0])
+
+    def test_user_edit_requires_matching_source_and_evidence(self):
+        data = self.sample([('intro', dict(cap='closed'))])
+        data['user_edits'] = [dict(kind='line', id='L1', path=['text'], source='wrong source',
+                                   target='replacement', request_quote='change', evidence=['frame.txt'])]
+        self.assertTrue(module.check(data, self.base)[0])
+
+    def test_user_edit_cannot_replace_object_container(self):
+        data = self.sample([('dining', dict(orientation='opening_up', contents='food'))])
+        old = copy.deepcopy(data['shots'][0]['source']['objects'])
+        new = {'prop': {'start': dict(orientation='bottom_up', contents='empty'), 'end': dict(orientation='bottom_up', contents='empty')}}
+        data['shots'][0]['target']['objects'] = new
+        data['user_edits'] = [dict(kind='shot', id='S0', path=['objects'], source=old, target=new,
+                                   request_quote='只改使用位置', evidence=['frame.txt'])]
+        self.assertTrue(module.check(data, self.base)[0])
+
     def test_silent_video_and_cross_shot_line(self):
         data = self.sample([('intro', dict(cap='closed')), ('next', dict(cap='open'))])
         data['shots'][1]['line_ids'] = ['L1']
