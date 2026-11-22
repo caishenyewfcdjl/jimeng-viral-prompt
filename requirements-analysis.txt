@@ -1,0 +1,4 @@
+# Optional CPU detector. The base Skill continues to work with FFmpeg alone.
+-r requirements.txt
+scenedetect==0.7.3
+opencv-python==4.13.0.92

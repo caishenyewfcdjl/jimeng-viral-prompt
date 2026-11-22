@@ -5,6 +5,9 @@
 | 能力 | 实现入口 | 验证方式 |
 |---|---|---|
 | 视频逐镜拆解与前三秒取证 | analyze_video.py、shot-analysis.md | v1真实样片证据可复用；v2采样测试 |
+| 可选自适应切镜与关键时点补帧 | analyze_video.py、requirements-analysis.txt | 真实编码切镜正例、连续负例、10fps片尾回归；依赖缺失降级明确记录 |
+| WhisperX/Whisper 已有转录导入 | transcript_timeline.py | 字级时点、跨镜区间、角色未知、混合说话人、逐字差异与文件指纹测试；不包含模型推理 |
+| 原片/成片按事件对齐的并排证据 | paired_review.py | 不同时长、节点映射、帧量化偏差、保留旧结果测试；母子对话与健身样本本地运行，质量待逐项审阅 |
 | 时间轴、证据、音频状态校验 | check_review.py | 缺证据/虚假音频状态/时间缺口反例测试 |
 | 视频、帧序列、分镜输入 | prompt-adaptation.md | 合成行为场景评估 |
 | 主事件、镜头意图、开场钩子、销售证明 | creative-controls.md | 剧情反转与产品演示场景评估 |
