@@ -8,7 +8,7 @@
 ```json
 {
   "schema_version": 1,
-  "contributing_cases": 13,
+  "contributing_cases": 14,
   "candidates": [
     {
       "id": "858c9c79f68096c7",
