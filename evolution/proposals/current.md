@@ -11,25 +11,6 @@
   "contributing_cases": 15,
   "candidates": [
     {
-      "id": "437456b92710d7ea",
-      "proposed_rule": "生成模型在展示清洁产品最终效果时，未能在关键剧情节点（如展示阶段）同步更新被清洁物体（锅底）的质感，导致污渍残留，无法支撑“除垢剂”的卖点。",
-      "independent_cases": 1,
-      "categories": [
-        "厨房清洁剧情"
-      ],
-      "evidence": [
-        {
-          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/19#issuecomment-7120865419",
-          "outcome": "not_reported",
-          "evidence": "AI抽样候选：RESULT 7.00s 进行了涂抹清洗动作，但 RESULT 14.00s 展示时锅外底仍为深色氧化态，未恢复金属原色。",
-          "limitations": "仅基于静帧比对，未确认视频播放过程中是否发生过瞬间变换。；仅抽样静帧，未核验音频，未经跨题材对照，不自动采纳。",
-          "category": "厨房清洁剧情"
-        }
-      ],
-      "status": "needs_cross_genre_evaluation",
-      "automatically_adopted": false
-    },
-    {
       "id": "858c9c79f68096c7",
       "proposed_rule": "不得从包装颜色推断内容物颜色；目标产品未给出的材料属性明确记为未知。",
       "independent_cases": 1,
