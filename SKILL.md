@@ -60,6 +60,8 @@ description: 通用视频严格反推与即梦提示词直出。逐镜核对原�
 
 ## 可选后台与社区同步
 
+本机配置 `backend_ai_config` 时按[后台 AI 接入](references/backend-ai.md)读取连接状态和调用范围。目录认证、文字推理、视觉复盘分别报告；未知套餐或费用条件时仅做只读检查，不将配置完成称为自动看成片或规则已进化。
+
 若本机 runtime.local.json 已配置 demand_intake_config，按需求到成片关联文档读取对应 index.local.json、task-links.local.json 和字段差异，为本次需求查找已有案例。缺少实际提交回执的历史成片只能作需求符合性观察。后台采集任务负责定期更新，来源断开时保留历史快照并报告数据时间；不得把旧快照称为本次实时读取。
 
 自动回传与学习使用[自动反馈闭环](references/automatic-learning.md)。首次安装/首次使用时检查 `config/runtime.local.json` 的 `auto_feedback_config`。已授权就直接执行；不存在时一次性说明目标、字段及媒体范围，取得用户明确同意再调用 `auto_feedback.py authorize`。拒绝不影响正常使用；禁止把安装行为当成贡献授权。每个安装者使用自己的账号权限，不能共享维护者凭据。
