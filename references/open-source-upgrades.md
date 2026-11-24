@@ -85,3 +85,10 @@ python scripts/paired_review.py --reference 原片证据/manifest.json --result 
 REA Video 的 [评测说明](https://github.com/JuneYaooo/rea-video/blob/a124acd4a02b3a9b72b9e7dedca5d1bfcda2a7b8/eval/RESULTS.md)主要评价制作方式和真实素材识别；样本量、缓存与调参边界均有披露，陌生带货素材工具层存在明显误判，音效和音乐来源也有限制。本轮未复现其模型评测，因此不能借用其分数宣传本项目还原率。当前 PATH 的 rea 属另一项目 rea-agents；本轮有限目录、默认及分析 Python、uv 环境未找到可调用的 rea-video/videomd，不把同名命令当已安装。没有为此安装整套带模型下载的依赖。
 
 升级路径见[证据到导演描述](evidence-direction.md)、[局部修订](local-revision.md)和[运动证据](motion-probe.md)。本项目继续优先中文即梦直出；其他模型只在明确请求时从相同事实表适配当前界面，未提供收费生成集成。
+
+
+## 2026-11-24 工具缺口补齐
+
+上述能力筛选保留原有独立实现与不采用范围。本轮将此前仅有规范的四项能力落成可运行工具：实际帧 PTS 绑定及片尾取证、真实切点分段与跨段状态交接、即梦/通用/Veo/Sora/Kling/Wan 六种复制格式、有限轮次的生成—评价—局部修订编排。入口分别见 [帧时码](frame-timing.md)、[分段交接](segment-handoff.md)、[多模型导出](model-export.md)、[有限迭代](bounded-iteration.md)。
+
+这些是本项目独立编写的工具，不捆绑上游实现或下载模型。多模型格式导出不是生成 API；默认编排只预览，后台 AI 适配器未在本轮接通。平台能力需用户所选实际版本的声明及核实；所有评分和候选保持待审，不自动发布学习规则。

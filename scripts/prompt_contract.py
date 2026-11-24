@@ -82,19 +82,24 @@ def check(plan):
     return errors, warnings
 
 
+def format_time(value):
+    """Keep the stored numeric instant; :g silently rounds to six significant digits."""
+    return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+
 def render(plan):
     errors, _ = check(plan)
     if errors:
         raise ValueError('\n'.join(errors))
     parts = [NO_TEXT, plan['setup']]
     for shot in plan['shots']:
-        parts.append(f"【{shot['start']:g}—{shot['end']:g}秒】\n{shot['visual']}\n{shot['camera']}")
+        parts.append(f"【{format_time(shot['start'])}—{format_time(shot['end'])}秒】\n{shot['visual']}\n{shot['camera']}")
     if plan['lines']:
         parts.append('对白时间轴。每句仅说一次，跨镜连续说话。')
     for line in plan['lines']:
-        visibility = '，'.join(f"{max(s['start'], line['start']):g}—{min(s['end'], line['end']):g}秒{line['visibility'][s['id']]}"
+        visibility = '，'.join(f"{format_time(max(s['start'], line['start']))}—{format_time(min(s['end'], line['end']))}秒{line['visibility'][s['id']]}"
                               for s in plan['shots'] if s['id'] in line['visibility'])
-        parts.append(f"【{line['start']:g}—{line['end']:g}秒】{line['speaker']}，{visibility}，{line['delivery']}\n“{line['text']}”")
+        parts.append(f"【{format_time(line['start'])}—{format_time(line['end'])}秒】{line['speaker']}，{visibility}，{line['delivery']}\n“{line['text']}”")
     return '\n\n'.join(parts) + '\n'
 
 

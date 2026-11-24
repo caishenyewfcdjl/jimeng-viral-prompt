@@ -19,6 +19,8 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 
 ## v2 能力
 
+2026-11-24 补齐上一轮能力核对中的四项工具缺口：[实际帧 PTS 取证](references/frame-timing.md)、[长片切点与状态交接](references/segment-handoff.md)、[六种输出格式](references/model-export.md)和[有上限的生成/评价/局部修订编排](references/bounded-iteration.md)。文案、角色和原镜头时点继续冻结；导出不调用模型，编排默认只预览。实际模型适配器和付费额度需按本次任务另行配置与授权；没有把编排工具上线说成后台 AI 已接通。
+
 2026-11-23 完成[用户指定七个同类项目的能力筛选](references/open-source-upgrades.md#2026-11-23-用户指定七项目专项核对)。新增[证据到逐镜提示词编译](references/evidence-direction.md)：首末态、动作时段、角色/道具 ID 与必保细节可追溯，推断不混入事实；产品图参考不会混进原片视频。可选英文视觉描述保留原语言台词；默认仍中文直出，不增加确认步骤。[局部修订](references/local-revision.md)只改声明字段，保留已有效版本。可选[运动证据](references/motion-probe.md)测图像平面变化，供核对运镜，不自动认定相机/主体运动或复刻成功。
 
 2026-11-23 接入[开源分析能力](references/open-source-upgrades.md)：可选 PySceneDetect 自适应切镜、关键时点补帧、已有 WhisperX/Whisper 转录导入，以及原片/成片按事件对齐的并排联系表。严格文案与换品范围继续保留；这些工具生成可核对证据，不自行判定成片成功。可选分析依赖单独安装 `python -m pip install -r requirements-analysis.txt`，未安装时保留原 FFmpeg 路径；无需模型调用。
@@ -82,7 +84,7 @@ python scripts/export_case.py --input /path/to/case.json --output /path/to/cases
 python -m unittest discover -s tests -v
 ```
 
-候选切点和样本帧不能代替完整拉片；时间量化误差约一帧。完整流程见SKILL.md。生成效果必须用实际成片验证，不保证一次生成达到原片。
+候选切点和样本帧不能代替完整拉片。新抽帧记录实际解码 PTS、请求时点与采样差；动作发生在两张样本帧之间仍需补证据。旧版证据不会被自动升级精度。完整流程见SKILL.md。生成效果必须用实际成片验证，不保证一次生成达到原片。
 
 本地案例格式见 [案例导出](references/case-export.md)，可选远端配置见 [同步说明](references/sync.md)。Python导出工具不依赖外部账号；同步模块另需正常授权的gh/lark-cli。
 

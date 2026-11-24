@@ -25,6 +25,22 @@ def bedroom():
 
 
 class ContractTest(unittest.TestCase):
+    def test_fractional_times_are_not_rounded_in_shots_or_cross_cut_speech(self):
+        plan = bedroom()
+        cut = 4.123456789
+        plan['shots'][0]['end'] = cut
+        plan['shots'][1]['start'] = cut
+        plan['lines'][1]['start'] = 3.23456789
+        plan['lines'][1]['end'] = 6.987654321
+        text = module.render(plan)
+        self.assertIn('0—4.123456789秒', text)
+        self.assertIn('3.23456789—4.123456789秒画外', text)
+        self.assertIn('4.123456789—6.987654321秒画内', text)
+        self.assertIn('3.23456789—6.987654321秒', text)
+        self.assertEqual(module.check_delivery(plan, text)[0], [])
+        self.assertEqual(module.format_time(4.0), '4')
+        self.assertEqual(float(module.format_time(1.23456789e-8)), 1.23456789e-8)
+
     def test_good_and_wrong_speaker_with_identical_copy(self):
         plan = bedroom()
         text = module.render(plan)
