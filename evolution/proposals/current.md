@@ -11,25 +11,6 @@
   "contributing_cases": 15,
   "candidates": [
     {
-      "id": "10c85b63e6dd560e",
-      "proposed_rule": "复刻原片时需明确是否保留原片UI字幕层。",
-      "independent_cases": 1,
-      "categories": [
-        "厨房清洁剧情"
-      ],
-      "evidence": [
-        {
-          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/14#issuecomment-7120650098",
-          "outcome": "not_reported",
-          "evidence": "AI抽样候选：RESULT缺失REFERENCE中的固定字幕。",
-          "limitations": "用户反馈'整体效果不错'，可能字幕缺失是有意为之或未被纳入考核。；仅抽样静帧，未核验音频，未经跨题材对照，不自动采纳。",
-          "category": "厨房清洁剧情"
-        }
-      ],
-      "status": "needs_cross_genre_evaluation",
-      "automatically_adopted": false
-    },
-    {
       "id": "858c9c79f68096c7",
       "proposed_rule": "不得从包装颜色推断内容物颜色；目标产品未给出的材料属性明确记为未知。",
       "independent_cases": 1,
@@ -62,25 +43,6 @@
           "evidence": "本案例v001漏掉目标产品使用部位，用户纠正后v002更改锅外底；已关联真实生成结果：https://github.com/caishenyewfcdjl/jimeng-viral-prompt/releases/tag/untagged-793cead66f7648186120",
           "limitations": "由Agent结合可辨认产品图执行自动识别；图片信息不足则标未知。结构测试不验证图像理解或成片效果，不承诺零错误。",
           "category": "厨房清洁剧情；通用品类换品方法"
-        }
-      ],
-      "status": "needs_cross_genre_evaluation",
-      "automatically_adopted": false
-    },
-    {
-      "id": "bf271692fe179c82",
-      "proposed_rule": "生成视频时，若目标包装图包含特定文字，需强化文字特征的输入描述。",
-      "independent_cases": 1,
-      "categories": [
-        "厨房清洁剧情"
-      ],
-      "evidence": [
-        {
-          "url": "https://github.com/caishenyewfcdjl/jimeng-viral-prompt/issues/14#issuecomment-7120650098",
-          "outcome": "not_reported",
-          "evidence": "AI抽样候选：RESULT 4.67s产品标签文字模糊。",
-          "limitations": "未留存提示词，无法确认是否已在提示词中做过相关强化。；仅抽样静帧，未核验音频，未经跨题材对照，不自动采纳。",
-          "category": "厨房清洁剧情"
         }
       ],
       "status": "needs_cross_genre_evaluation",
