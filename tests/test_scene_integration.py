@@ -9,10 +9,11 @@ import tempfile
 import unittest
 
 
-AVAILABLE = bool(importlib.util.find_spec('scenedetect') and shutil.which('ffmpeg') and shutil.which('ffprobe'))
+FFMPEG_AVAILABLE = bool(shutil.which('ffmpeg') and shutil.which('ffprobe'))
+SCENE_AVAILABLE = bool(importlib.util.find_spec('scenedetect'))
 
 
-@unittest.skipUnless(AVAILABLE, 'Optional scenedetect and FFmpeg integration dependencies unavailable')
+@unittest.skipUnless(FFMPEG_AVAILABLE, 'FFmpeg integration dependencies unavailable')
 class SceneIntegrationTests(unittest.TestCase):
     def test_low_frame_rate_tail_has_decodable_frame(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -28,6 +29,7 @@ class SceneIntegrationTests(unittest.TestCase):
             self.assertEqual(data['frames'][-1]['time'], 3.9)
             self.assertEqual(data['status'], 'evidence_ready')
 
+    @unittest.skipUnless(SCENE_AVAILABLE, 'Optional scenedetect unavailable')
     def test_color_cut_and_continuous_negative_control(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -6,7 +6,7 @@
 
 `python scripts/analyze_video.py --input "原片.mp4" --output "任务目录/evidence"`
 
-输出目录必须为空或不存在。默认前3秒每0.25秒抽帧，其余每0.5秒抽帧，加上候选切点前后帧与片尾；60秒以上需显式设置 `--max-duration`。脚本最多抽300帧，超出则要求分段或调整采样，不静默省略。`--scene-threshold` 默认0.3，仅是检测参数，不是切镜正确率。通过 `manifest.json` 定位帧及候选时间；时间码是请求采样时间，实际帧量化有约一帧误差。
+输出目录必须为空或不存在。默认前3秒每0.25秒抽帧，其余每0.5秒抽帧，加上候选切点前后帧与片尾；60秒以上需显式设置 `--max-duration`。脚本最多抽300帧，超出则要求分段或调整采样，不静默省略。`--scene-threshold` 默认0.3，仅是检测参数，不是切镜正确率。通过 `manifest.json` 定位帧及候选时间；新证据的 `time` 来自实际解码帧，`requested_time` 单列请求时点。时钟原点、源 PTS、时间基准、帧序号与指纹见[实际帧时间码](frame-timing.md)。旧版仅有请求时码的 manifest 保留原意，不回填伪精度。
 
 默认 `--detector auto` 在已安装兼容依赖时使用 PySceneDetect 0.7.3 的 AdaptiveDetector，否则明确记录使用 FFmpeg。显式选择、版本和参数均写入 manifest；`--scene-threshold` 仅作用于 FFmpeg 路径。可传关键时点数组补取动作/对白边界帧，或导入已有 WhisperX/Whisper 转录，命令和依赖见[开源能力接入](open-source-upgrades.md)。
 
