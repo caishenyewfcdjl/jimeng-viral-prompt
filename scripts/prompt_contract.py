@@ -16,6 +16,55 @@ PERFORMANCE_FIELDS = ('meaning', 'emotion', 'voice', 'action', 'focus')
 PERFORMANCE_BASES = ('source_reviewed', 'user_direction', 'text_reconstruction')
 
 
+VOLUME = {
+    'normal': '正常交谈音量，清晰实声',
+    'soft': '轻声实说，吐字清楚',
+    'whisper': '耳语，气声近讲',
+    'raised': '提高音量，清楚送声',
+    'unknown': '自然交谈音量，清晰实声',
+}
+MOTION = {
+    'hold': '保持现有姿态，保留自然微反应',
+    'ongoing': '动作按自身节奏继续，不随重音重新起手',
+    'independent': '按画面时点完成动作，不逐词比划',
+    'sync': '只在标注的字音触发对应动作，每个标记一次',
+}
+
+
+def directed(pattern, text):
+    for match in re.finditer(pattern, text, re.I):
+        if not re.search(r'(?:不要|不必|禁止|避免|严禁|别|不用|不|never |no )(?:改成|变成|再|用|额外)?$',
+                         text[:match.start()], re.I):
+            return True
+    return False
+
+
+def check_modes(line, beat, label, errors):
+    volume, motion = beat.get('volume'), beat.get('motion')
+    if volume not in tuple(VOLUME) or motion not in tuple(MOTION):
+        errors.append(label + ': specify volume and motion for every beat')
+        return
+    if volume != 'unknown' and beat.get('basis') != 'user_direction' and line.get('audio_status') != 'audio_verified':
+        errors.append(label + ': verify original audio or use unknown volume')
+    for key in ('delivery', 'voice', 'emotion', 'expression', 'action'):
+        value = line[key] if key == 'delivery' else beat.get(key)
+        if not isinstance(value, str):
+            continue
+        if ((volume != 'whisper' and directed(r'耳语|(?<!生)气声|悄悄话|悄声|低语|贴耳说|whisper', value))
+                or (volume in ('normal', 'unknown') and directed(
+                    r'压低(?:了)?(?:声|嗓|音)|低声|轻声|小声|放低声音', value))
+                or (volume != 'raised' and directed(r'大喊|喊叫|吼叫|提高音量|shout', value))
+                or (volume in ('soft', 'raised', 'whisper') and directed(r'正常(?:交谈|说话)?音量', value))):
+            errors.append(f"{label}: {key} conflicts with volume {volume}")
+    if bool(beat.get('sync')) != (motion == 'sync'):
+        errors.append(label + ': only sync motion requires word events')
+    if motion == 'sync' and beat.get('basis') == 'text_reconstruction':
+        errors.append(label + ': word actions require observed or requested timing')
+    if motion == 'hold' and isinstance(beat.get('action'), str) and directed(
+            r'抬手|举起|挥手|伸手|指向|转身|点头|摇头|摊手|比划|凑近', beat['action']):
+        errors.append(label + ': hold conflicts with added movement')
+
+
 def check_performance(plan):
     """Check bindings, not whether natural-language acting directions make sense."""
     errors = []
@@ -27,12 +76,16 @@ def check_performance(plan):
     if type(version) is not int or version != 1:
         return ['performance_contract must be integer 1']
     shots = {shot['id']: shot for shot in plan['shots']}
+    modes = any('volume' in b or 'motion' in b for line in plan['lines']
+                for b in (line.get('performance') if isinstance(line.get('performance'), list) else [])
+                if isinstance(b, dict))
     for line in plan['lines']:
         lid = line['id']
         beats = line.get('performance')
         if not isinstance(beats, list) or not beats or not all(isinstance(b, dict) for b in beats):
             errors.append(f'{lid}: performance must be a nonempty beat list')
             continue
+        word_offsets = {}
         previous = line['start']
         for index, beat in enumerate(beats):
             label = f'{lid}.performance[{index}]'
@@ -54,6 +107,8 @@ def check_performance(plan):
                     errors.append(label + ': ' + field + ' must be nonempty text when provided')
             if beat.get('basis') not in PERFORMANCE_BASES:
                 errors.append(label + ': basis must distinguish source, user direction or text reconstruction')
+            if modes:
+                check_modes(line, beat, label, errors)
             emphasis = beat.get('emphasis', [])
             spoken = line.get('speech_by_shot', {}).get(sid, line['text'])
             if (not isinstance(emphasis, list) or any(not isinstance(word, str) or not word.strip()
@@ -74,6 +129,13 @@ def check_performance(plan):
                 word = point.get('word')
                 if not isinstance(word, str) or not word.strip() or word not in spoken:
                     errors.append(label + ': sync word must occur in this line')
+                elif modes:
+                    scope = sid if line.get('speech_by_shot') else lid
+                    pos = spoken.find(word, word_offsets.get(scope, 0))
+                    if pos < 0:
+                        errors.append(label + ': sync words out of order or repeated beyond spoken occurrences')
+                    else:
+                        word_offsets[scope] = pos + len(word)
                 if not isinstance(point.get('action'), str) or not point['action'].strip():
                     errors.append(label + ': sync action missing')
         if abs(previous - line['end']) > 1e-9:
@@ -84,6 +146,8 @@ def check_performance(plan):
 def performance_text(beat, prior=None):
     """The same linked direction is reused by native, exported and audio routes."""
     parts = [f"【{format_time(beat['start'])}—{format_time(beat['end'])}秒表演】"]
+    if 'volume' in beat:
+        parts.append('发声：' + VOLUME[beat['volume']] + '。动作节奏：' + MOTION[beat['motion']] + '。')
     for key, label in (('meaning', '句意与动机'), ('emotion', '情绪变化'), ('voice', '语气与节奏'),
                        ('action', '对应动作'), ('focus', '注视或画面焦点')):
         if prior is None or prior.get(key) != beat[key]:
@@ -230,6 +294,11 @@ def check(plan):
             warnings.append(f'{lid}: speech may be crowded; review pauses and source pace')
     if not errors:
         errors.extend(check_performance(plan))
+        if not errors and plan.get('performance_contract') == 1:
+            for line in lines:
+                for beat in line['performance']:
+                    if beat.get('volume', 'unknown') == 'unknown':
+                        warnings.append(f"{line['id']}@{beat['start']}: verify voice level and action timing")
     return errors, warnings
 
 
