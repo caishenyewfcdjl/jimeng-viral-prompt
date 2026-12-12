@@ -11,6 +11,134 @@ from pathlib import Path
 
 
 NO_TEXT = '严禁出现字幕及任何画面叠加文案。对白仅通过声音呈现，保留产品实物包装原有印刷。'
+DEFAULT_PROHIBITIONS_PATH = Path(__file__).resolve().parents[1] / 'assets' / 'default-prohibitions.txt'
+PERFORMANCE_FIELDS = ('meaning', 'emotion', 'voice', 'action', 'focus')
+PERFORMANCE_BASES = ('source_reviewed', 'user_direction', 'text_reconstruction')
+
+
+def check_performance(plan):
+    """Check bindings, not whether natural-language acting directions make sense."""
+    errors = []
+    version = plan.get('performance_contract')
+    if version is None:
+        if any('performance' in line for line in plan['lines']):
+            errors.append('performance requires performance_contract: 1')
+        return errors
+    if type(version) is not int or version != 1:
+        return ['performance_contract must be integer 1']
+    shots = {shot['id']: shot for shot in plan['shots']}
+    for line in plan['lines']:
+        lid = line['id']
+        beats = line.get('performance')
+        if not isinstance(beats, list) or not beats or not all(isinstance(b, dict) for b in beats):
+            errors.append(f'{lid}: performance must be a nonempty beat list')
+            continue
+        previous = line['start']
+        for index, beat in enumerate(beats):
+            label = f'{lid}.performance[{index}]'
+            sid = beat.get('shot_id')
+            shot = shots.get(sid) if isinstance(sid, str) else None
+            if (not interval(beat, plan['duration']) or shot is None
+                    or beat['start'] < max(line['start'], shot['start'])
+                    or beat['end'] > min(line['end'], shot['end'])
+                    or abs(beat['start'] - previous) > 1e-9):
+                errors.append(label + ': beat must continuously cover speech within its bound shot')
+                continue
+            previous = beat['end']
+            required = PERFORMANCE_FIELDS + (('expression',) if line['visibility'][sid] == '画内' else ())
+            for field in required:
+                if not isinstance(beat.get(field), str) or not beat[field].strip():
+                    errors.append(label + ': ' + field + ' missing')
+            for field in ('expression', 'listener'):
+                if field in beat and (not isinstance(beat[field], str) or not beat[field].strip()):
+                    errors.append(label + ': ' + field + ' must be nonempty text when provided')
+            if beat.get('basis') not in PERFORMANCE_BASES:
+                errors.append(label + ': basis must distinguish source, user direction or text reconstruction')
+            emphasis = beat.get('emphasis', [])
+            spoken = line.get('speech_by_shot', {}).get(sid, line['text'])
+            if (not isinstance(emphasis, list) or any(not isinstance(word, str) or not word.strip()
+                    or word not in spoken for word in emphasis)):
+                errors.append(label + ': emphasis must quote words from this line')
+            points = beat.get('sync', [])
+            if not isinstance(points, list) or not all(isinstance(p, dict) for p in points):
+                errors.append(label + ': sync must be an event list')
+                continue
+            previous_point = -1
+            for point in points:
+                time = point.get('time')
+                if (type(time) not in (int, float) or not math.isfinite(time)
+                        or not beat['start'] <= time < beat['end'] or time <= previous_point):
+                    errors.append(label + ': sync time must be ordered and inside this beat')
+                else:
+                    previous_point = time
+                word = point.get('word')
+                if not isinstance(word, str) or not word.strip() or word not in spoken:
+                    errors.append(label + ': sync word must occur in this line')
+                if not isinstance(point.get('action'), str) or not point['action'].strip():
+                    errors.append(label + ': sync action missing')
+        if abs(previous - line['end']) > 1e-9:
+            errors.append(f'{lid}: performance does not cover the entire speech interval')
+    return errors
+
+
+def performance_text(beat, prior=None):
+    """The same linked direction is reused by native, exported and audio routes."""
+    parts = [f"【{format_time(beat['start'])}—{format_time(beat['end'])}秒表演】"]
+    for key, label in (('meaning', '句意与动机'), ('emotion', '情绪变化'), ('voice', '语气与节奏'),
+                       ('action', '对应动作'), ('focus', '注视或画面焦点')):
+        if prior is None or prior.get(key) != beat[key]:
+            parts.append(label + '：' + beat[key])
+    if beat.get('expression'):
+        parts.append('表情：' + beat['expression'])
+    if beat.get('listener'):
+        parts.append('听者反应：' + beat['listener'])
+    if beat.get('emphasis'):
+        parts.append('原句重音：' + '、'.join(beat['emphasis']))
+    for point in beat.get('sync', []):
+        parts.append(f"字音动作同步：{format_time(point['time'])}秒，字词「{point['word']}」；{point['action']}")
+    return '\n'.join(parts)
+
+
+def shot_dialogue(plan, shot, *, include_speech=True):
+    """Keep literal dialogue once, while placing every acting beat beside its shot."""
+    parts = []
+    for line in plan['lines']:
+        if shot['id'] not in line['visibility']:
+            continue
+        first = next(s['id'] for s in plan['shots'] if s['id'] in line['visibility'])
+        a, b = max(shot['start'], line['start']), min(shot['end'], line['end'])
+        fragments = line.get('speech_by_shot')
+        if include_speech and fragments:
+            label = '起句' if first == shot['id'] else '接着说'
+            parts.append(f"【{format_time(a)}—{format_time(b)}秒｜{line['speaker']}｜{label}】\n"
+                         f"“{fragments[shot['id']]}”")
+            if first == shot['id']:
+                parts.append('整体说法：' + line['delivery'])
+        elif include_speech and first == shot['id']:
+            parts.append(f"【对白{format_time(line['start'])}—{format_time(line['end'])}秒｜{line['speaker']}｜台词{line['id']}】\n"
+                         f"“{line['text']}”\n整体说法：{line['delivery']}")
+        elif include_speech:
+            parts.append(f"接续台词{line['id']}；只续说未完成部分，不重说整句。")
+        parts.append(f"本镜{format_time(a)}—{format_time(b)}秒：{line['speaker']}，{line['visibility'][shot['id']]}。"
+                     + ('' if include_speech else '对白按独立声音时间轴后期制作。'))
+        if include_speech and line['visibility'][shot['id']] == '画内':
+            parts.append('本人对口型，首字起音即开口，嘴唇与下颌随字音变化，听者只做反应。')
+        elif include_speech and fragments:
+            parts.append('同一人声画外继续，切镜时不重复起句。' if first != shot['id'] else '从画外起音。')
+        prior = None
+        for beat in line['performance']:
+            if beat['shot_id'] == shot['id']:
+                parts.append(performance_text(beat, prior))
+            prior = beat
+    return '\n'.join(parts)
+
+
+def default_prohibitions():
+    """One shared prompt block; missing/empty assets must not silently drop it."""
+    text = DEFAULT_PROHIBITIONS_PATH.read_text(encoding='utf-8-sig').strip()
+    if not text:
+        raise ValueError('default prohibitions asset is empty')
+    return text
 
 
 def interval(item, duration):
@@ -18,6 +146,22 @@ def interval(item, duration):
     return (all(isinstance(v, (int, float)) and not isinstance(v, bool)
                 and math.isfinite(v) for v in (start, end))
             and 0 <= start < end <= duration)
+
+
+def check_fragments(line, covered, shots, warnings):
+    """A visual cut can change who is visible, never the spoken words or their order."""
+    parts = line['speech_by_shot']
+    if (not isinstance(parts, dict) or set(parts) != set(covered)
+            or any(not isinstance(part, str) or not any(c.isalnum() for c in part) for part in parts.values())
+            or ''.join(parts[sid] for sid in covered) != line['text']):
+        return [f"{line['id']}: speech_by_shot must reconstruct the exact line in shot order"]
+    for shot in shots:
+        sid = shot['id']
+        if sid in parts:
+            span = min(line['end'], shot['end']) - max(line['start'], shot['start'])
+            if len(re.findall(r'[\u4e00-\u9fff]|[A-Za-z0-9]+', parts[sid])) > 7 * span:
+                warnings.append(f"{line['id']}/{sid}: speech may be crowded in this shot")
+    return []
 
 
 def check(plan):
@@ -75,10 +219,17 @@ def check(plan):
         visible = line.get('visibility', {})
         if not isinstance(visible, dict) or set(visible) != set(covered) or any(v not in ('画内', '画外') for v in visible.values()):
             errors.append(f'{lid}: visibility must cover exactly {covered}')
+        if 'speech_by_shot' in line:
+            if plan.get('performance_contract') != 1:
+                errors.append(f'{lid}: speech_by_shot requires performance_contract: 1')
+            elif not errors:
+                errors.extend(check_fragments(line, covered, shots, warnings))
         syllables = len(re.findall(r'[\u4e00-\u9fff]|[A-Za-z0-9]+', line.get('text', '')))
         # Conservative flag, not a universal speaking-rate limit or an auto-rewrite.
         if syllables / (line['end'] - line['start']) > 7:
             warnings.append(f'{lid}: speech may be crowded; review pauses and source pace')
+    if not errors:
+        errors.extend(check_performance(plan))
     return errors, warnings
 
 
@@ -94,12 +245,20 @@ def render(plan):
     parts = [NO_TEXT, plan['setup']]
     for shot in plan['shots']:
         parts.append(f"【{format_time(shot['start'])}—{format_time(shot['end'])}秒】\n{shot['visual']}\n{shot['camera']}")
+        if plan.get('performance_contract') == 1:
+            linked = shot_dialogue(plan, shot)
+            if linked:
+                parts.append(linked)
+    if plan.get('performance_contract') == 1:
+        parts.append(default_prohibitions())
+        return '\n\n'.join(parts) + '\n'
     if plan['lines']:
         parts.append('对白时间轴。每句仅说一次，跨镜连续说话。')
     for line in plan['lines']:
         visibility = '，'.join(f"{format_time(max(s['start'], line['start']))}—{format_time(min(s['end'], line['end']))}秒{line['visibility'][s['id']]}"
                               for s in plan['shots'] if s['id'] in line['visibility'])
         parts.append(f"【{format_time(line['start'])}—{format_time(line['end'])}秒】{line['speaker']}，{visibility}，{line['delivery']}\n“{line['text']}”")
+    parts.append(default_prohibitions())
     return '\n\n'.join(parts) + '\n'
 
 

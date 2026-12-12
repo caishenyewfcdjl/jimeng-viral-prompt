@@ -1,4 +1,4 @@
-"""Package an evidence-bound plan at real shot cuts without splitting speech."""
+"""Package independent generation takes at reviewed cuts or continuous-action boundaries."""
 import argparse
 import copy
 import hashlib
@@ -9,6 +9,8 @@ from pathlib import Path
 import tempfile
 
 from prompt_contract import check, render
+import segment_continuity as continuity_v2
+from segment_continuity import offset
 from revise_plan import loads
 
 
@@ -18,6 +20,14 @@ def digest(raw):
 
 def number(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def fingerprint(path):
+    result = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            result.update(chunk)
+    return result.hexdigest()
 
 
 def evidence(items, base):
@@ -34,7 +44,7 @@ def evidence(items, base):
         path = path.resolve()
         if not path.is_relative_to(base):
             raise ValueError('continuity evidence must stay within its declared base directory')
-        if not path.is_file() or digest(path.read_bytes()) != item.get('sha256'):
+        if not path.is_file() or fingerprint(path) != item.get('sha256'):
             raise ValueError('continuity evidence file missing or changed')
         receipts.append(copy.deepcopy(item))
     return receipts
@@ -70,13 +80,39 @@ def validate_continuity(value, raw, cuts, base):
     return entities, result
 
 
-def segment(raw, maximum, continuity=None, continuity_base=None):
+def choose_cuts(duration, maximum, minimum, usable, blocked, interior):
+    """Choose the fewest takes, then the fewest internal joins, then later cuts."""
+    paths = {duration: (0, 0, [])}
+    for start in reversed([0, *usable]):
+        best = None
+        for stop in [*usable, duration]:
+            span = offset(stop, start)
+            if span > maximum:
+                break
+            if stop <= start or span < minimum or stop not in paths:
+                continue
+            count, joins, tail = paths[stop]
+            score = (count + 1, joins + int(stop in interior))
+            if best is None or score <= best[:2]:
+                best = (*score, [stop, *tail])
+        if best:
+            paths[start] = best
+    if 0 not in paths:
+        raise ValueError(f'no generation-ready split within {minimum:g}–{maximum:g}s; '
+                         f'need an evidence-backed handoff outside speech; '
+                         f'available={usable}, speech-blocked cuts={blocked}')
+    return [0, *paths[0][2]]
+
+
+def segment(raw, maximum, continuity=None, continuity_base=None, minimum=0):
     """Return draft plans and a receipt. Semantic truth of cuts/states needs review."""
     plan = loads(raw)
     if not isinstance(plan, dict):
         raise ValueError('plan must be an object')
     if not number(maximum) or maximum <= 0:
         raise ValueError('max-duration must be a positive finite number')
+    if not number(minimum) or not 0 <= minimum <= maximum:
+        raise ValueError('min-duration must be between 0 and max-duration')
     try:
         errors, warnings = check(plan)
     except (TypeError, KeyError, AttributeError) as exc:
@@ -92,31 +128,33 @@ def segment(raw, maximum, continuity=None, continuity_base=None):
     if previous != plan['duration']:
         raise ValueError('source shots must end at the exact source duration')
     cuts = [shot['end'] for shot in plan['shots'][:-1]]
+    version = continuity.get('schema_version', 1) if isinstance(continuity, dict) else 1
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError('unsupported continuity schema_version')
+    inside = continuity_v2.split_points(continuity, plan) if version == 2 else set()
+    cuts = sorted(set(cuts) | inside)
     blocked = [cut for cut in cuts if any(line['start'] < cut < line['end'] for line in plan['lines'])]
     entities, boundaries = {}, {}
     if continuity is not None:
-        entities, boundaries = validate_continuity(continuity, raw, cuts, Path(continuity_base or '.'))
+        base = Path(continuity_base or '.')
+        entities, boundaries = validate_continuity(continuity, raw, cuts, base)
+        if version == 2:
+            continuity_v2.validate(continuity, plan, boundaries, inside, base, evidence)
     duration = plan['duration']
     usable = [cut for cut in cuts if cut not in blocked and cut in boundaries]
-    selected, start = [0], 0
-    while duration - start > maximum:
-        candidates = [cut for cut in usable if start < cut <= start + maximum]
-        if not candidates:
-            raise ValueError(f'no generation-ready split after {start:g}s within {maximum:g}s; '
-                             f'need a real cut without crossing speech and evidence-backed handoff; '
-                             f'speech-blocked cuts={blocked}')
-        start = max(candidates)
-        selected.append(start)
-    selected.append(duration)
+    selected = choose_cuts(duration, maximum, minimum, usable, blocked, inside)
     segments, mappings = [], []
     for index, (start, end) in enumerate(zip(selected, selected[1:]), 1):
-        source_shots = [s for s in plan['shots'] if start <= s['start'] and s['end'] <= end]
+        source_shots = (continuity_v2.local_shots(plan, continuity, start, end) if version == 2 else
+                        [s for s in plan['shots'] if start <= s['start'] and s['end'] <= end])
         source_lines = [line for line in plan['lines'] if start <= line['start'] < end]
         local = {key: copy.deepcopy(plan[key]) for key in ('setup',)}
-        local.update(duration=end-start, shots=copy.deepcopy(source_shots), lines=copy.deepcopy(source_lines),
+        if 'performance_contract' in plan:
+            local['performance_contract'] = plan['performance_contract']
+        local.update(duration=offset(end, start), shots=copy.deepcopy(source_shots), lines=copy.deepcopy(source_lines),
                      authoritative_copy=''.join(line['text'] for line in source_lines))
         state_parts = []
-        if len(selected) > 2:
+        if version == 1 and len(selected) > 2:
             state_parts.append('本段独立生成，人物和物品稳定身份如下。\n' + '\n'.join(
                 f'{entity}。{description}' for entity, description in entities.items()))
             if start:
@@ -127,43 +165,59 @@ def segment(raw, maximum, continuity=None, continuity_base=None):
                     f'{entity}。{state}' for entity, state in boundaries[end]['outgoing'].items()))
             local['setup'] += '\n\n' + '\n\n'.join(state_parts)
         for item in local['shots'] + local['lines']:
-            item['start'] -= start
-            item['end'] -= start
+            item['start'] = offset(item['start'], start)
+            item['end'] = offset(item['end'], start)
+        for line in local['lines']:
+            for key in ('performance', 'performance_en'):
+                for beat in line.get(key, []):
+                    beat['start'] = offset(beat['start'], start)
+                    beat['end'] = offset(beat['end'], start)
+                    for point in beat.get('sync', []):
+                        point['time'] = offset(point['time'], start)
         # Visibility references stay on original shot IDs; no sentence is duplicated.
         local_errors, local_warnings = check(local)
         if local_errors:
             raise ValueError('invalid local plan: ' + '\n'.join(local_errors))
         segments.append(local)
         mappings.append(dict(segment=index, source_start=start, source_end=end,
-                             local_start=0, local_end=end-start,
+                             local_start=0, local_end=local['duration'],
                              shot_ids=[s['id'] for s in source_shots],
                              line_ids=[line['id'] for line in source_lines],
-                             incoming=boundaries[start] if start else None,
-                             outgoing=boundaries[end] if end != duration else None,
+                             incoming=copy.deepcopy(boundaries[start]) if start else None,
+                             outgoing=copy.deepcopy(boundaries[end]) if end != duration else None,
                              status='draft', semantic_review='unreviewed',
                              setup_review='Source setup is inherited verbatim. Review whole-video timing, shot counts and global poses for this local segment.',
                              warnings=local_warnings))
+        if version == 2:
+            edge = mappings[-1]['incoming']
+            if edge and edge.get('anchor', {}).get('kind') == 'review':
+                edge['review'] = edge['anchor']
+                edge['anchor'] = continuity_v2.reviewed_frame(edge['review'], base, segments[-2], evidence)
+            continuity_v2.configure(local, continuity, mappings[-1])
     if [line['id'] for local in segments for line in local['lines']] != [line['id'] for line in plan['lines']]:
         raise ValueError('speech mapping lost, repeated or reordered a source line')
-    receipt = dict(schema_version=1, status='draft', semantic_review='unreviewed',
+    receipt = dict(schema_version=version, status='draft', semantic_review='unreviewed',
                    generation_quality='not_evaluated', automatic_upload=False,
                    structural_handoff_ready=True,
                    source_plan_sha256=digest(raw), max_duration=maximum,
                    selected_cuts=selected[1:-1], speech_blocked_cuts=blocked,
                    segments=mappings, warnings=warnings,
                    scope='real-cut and handoff integrity; source cuts, identities and state semantics require review')
-    if len(segments) > 1:
+    if version == 2:
+        receipt.update(min_duration=minimum, continuous_joins=[t for t in selected if t in inside],
+                       scope='local timing, media bindings and speech integrity; compare each rendered take')
+    elif len(segments) > 1:
         receipt['warnings'].append('Review preserved setup for whole-video timing or shot-count wording before generation.')
     return segments, receipt
 
 
-def write_segments(plan_file, output, maximum, continuity_file=None):
+def write_segments(plan_file, output, maximum, continuity_file=None, minimum=0):
     plan_file, output = Path(plan_file), Path(output).absolute()
     raw = plan_file.read_bytes()
     continuity_raw = Path(continuity_file).read_bytes() if continuity_file else None
     continuity = loads(continuity_raw) if continuity_raw is not None else None
     plans, receipt = segment(raw, maximum, continuity,
-                             Path(continuity_file).resolve().parent if continuity_file else None)
+                             Path(continuity_file).resolve().parent if continuity_file else None, minimum)
     if continuity_raw is not None:
         receipt['continuity_sha256'] = digest(continuity_raw)
     # Cooperative exclusive publication lock protects simultaneous calls of this tool.
@@ -183,6 +237,14 @@ def write_segments(plan_file, output, maximum, continuity_file=None):
                 (directory / 'plan.json').write_bytes(plan_raw)
                 (directory / 'prompt.md').write_bytes(prompt_raw)
                 receipt['segments'][i-1].update(plan_sha256=digest(plan_raw), prompt_sha256=digest(prompt_raw))
+                if receipt['schema_version'] == 2:
+                    entry = receipt['segments'][i-1]
+                    files = continuity_v2.handoff_files(local, entry)
+                    for name, raw_file in files.items():
+                        (directory / name).write_bytes(raw_file)
+                    entry['handoff_sha256'] = {name: digest(payload) for name, payload in files.items()}
+            if receipt['schema_version'] == 2:
+                (folder / 'timeline.md').write_text(continuity_v2.timeline(plans, receipt), encoding='utf-8')
             (folder / 'segments.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2,
                                                             allow_nan=False) + '\n', encoding='utf-8')
             if output.exists() or output.is_symlink():
@@ -197,11 +259,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--max-duration', type=float, required=True)
+    parser.add_argument('--min-duration', type=float, default=0)
     parser.add_argument('--continuity', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
-        receipt = write_segments(args.plan, args.output, args.max_duration, args.continuity)
+        receipt = write_segments(args.plan, args.output, args.max_duration, args.continuity, args.min_duration)
         print(json.dumps(dict(output=str(args.output.resolve()), status=receipt['status'],
                               semantic_review=receipt['semantic_review'],
                               segments=len(receipt['segments'])), ensure_ascii=False))
