@@ -6,6 +6,10 @@ check_fidelity.py 的 user_edits 记录明确授权的单句或单字段修改�
 
 lines 每项有 id、start、end、speaker、text、delivery、audio_status、visibility。visibility 以每个相交镜头 id 映射为“画内”或“画外”。跨切镜说话只记录一次。authoritative_copy 由用户指定全文或源片指定品牌替换得到，必须与全部 lines.text 顺序拼接相同。
 
+新建有对白的计划默认增加 `performance_contract: 1` 和 `lines[].performance`，字段与审核方法见[台词与表演联动](performance-direction.md)。节拍按镜完整覆盖原句区间，包含句意、情绪、语气、动作和注视对象，画内另含可见表情。旧计划仍能使用独立对白表。带 performance 却漏声明会报错。
+
+跨镜时用 `lines[].speech_by_shot` 指定每镜原词，键与 `visibility` 覆盖的镜号完全一致，按镜头顺序拼接须逐字还原 `text`，包括标点。重音和同步点只能使用当镜读到的词。例如 `{"s1":"你看，","s2":"亮了！"}`，第一镜说话人正面出镜，第二镜切物体特写时同一声线接着讲。新建长片 v2 强制核对每条跨镜台词。结构检查不能替代对句意、神情、语气和动作的人工复核。
+
 人工对照原片、需求核对 plan 后执行：
 
 ```sh
@@ -13,7 +17,9 @@ python scripts/prompt_contract.py render plan.json prompt-v001.md
 python scripts/prompt_contract.py check plan.json prompt-v001.md
 ```
 
-render 独占创建文件，保留旧版。check 比较交付全文，能发现交付阶段串角色、漏句、多句、重复、镜头和画外音变化。直接交付生成的提示词全文，限制说明放在正文之外。估算语速拥挤只警示复核，不自动删字、加速或延长镜头。
+render 独占创建文件，保留旧版，自动从 `assets/default-prohibitions.txt` 附加默认禁止项；资源丢失或为空时停止，不静默漏项。check 比较交付全文，能发现交付阶段串角色、漏句、多句、重复、镜头和画外音变化，以及默认禁止项被删改。直接交付生成的提示词全文；验收结论、未核实事项等说明放在正文之外。估算语速拥挤只警示复核，不自动删字、加速或延长镜头。
+
+当前 render/check 使用当前默认模板。模板升级后，旧提示词仍作为不可覆盖的历史提交证据保留；不能用当前模板差异冒充旧片的生成错误或事后修改旧提交。需要本轮采用新版默认项时另存新版本；模板检查只证明约束已进入交付，不证明模型执行成功。
 
 检查证明交付遵循 plan。plan 本身错误需要原始视听证据核对。setup 和镜头描述中的口播意图、可见文字也需要人工审阅；不能将所有引号都当对白，或把实物标签都判为字幕。
 

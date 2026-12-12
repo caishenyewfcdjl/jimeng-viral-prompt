@@ -291,7 +291,33 @@ def build_plan(data, english=False):
     if english:
         for line in lines:
             line['speaker'], line['delivery'] = line['speaker_en'], line['delivery_en']
-    return dict(duration=data['duration'], setup=setup, authoritative_copy=data['authoritative_copy'], shots=shots, lines=lines)
+            if data.get('performance_contract') == 1:
+                translated = line['performance_en']
+                original = line['performance']
+                if (not isinstance(translated, list) or len(translated) != len(original)
+                        or not all(isinstance(b, dict) for b in translated)):
+                    raise ValueError('performance_en must translate every original beat')
+                for source_beat, target_beat in zip(original, translated):
+                    structural = copy.deepcopy(target_beat)
+                    for field in prompt_contract.PERFORMANCE_FIELDS + ('expression', 'listener'):
+                        if field in source_beat:
+                            if not text(target_beat.get(field)):
+                                raise ValueError('performance_en needs explicit ' + field)
+                            structural[field] = source_beat[field]
+                    target_sync = structural.get('sync', [])
+                    if not isinstance(target_sync, list) or len(target_sync) != len(source_beat.get('sync', [])):
+                        raise ValueError('performance_en cannot change synchronization')
+                    for source_point, target_point in zip(source_beat.get('sync', []), target_sync):
+                        if not isinstance(target_point, dict) or not text(target_point.get('action')):
+                            raise ValueError('performance_en needs explicit sync action')
+                        target_point['action'] = source_point['action']
+                    if structural != source_beat:
+                        raise ValueError('performance_en cannot change beat timing, bindings or literal emphasis')
+                line['performance'] = copy.deepcopy(translated)
+    plan = dict(duration=data['duration'], setup=setup, authoritative_copy=data['authoritative_copy'], shots=shots, lines=lines)
+    if 'performance_contract' in data:
+        plan['performance_contract'] = data['performance_contract']
+    return plan
 
 
 def compile_package(source, output, english=False):

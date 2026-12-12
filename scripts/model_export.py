@@ -117,9 +117,18 @@ def adapt(plan, target, profile=None, assets=None, reference_mode='product_image
         # Delivery stays verbatim, but cannot bypass asset binding validation.
         if replace(line['delivery']) != line['delivery']:
             raise ValueError('delivery requires asset remapping; put reference bindings in setup instead')
+        for beat in line.get('performance', []):
+            for field in prompt_contract.PERFORMANCE_FIELDS + ('expression', 'listener'):
+                if field in beat and replace(beat[field]) != beat[field]:
+                    raise ValueError('performance requires asset remapping; put reference bindings in setup instead')
+            for point in beat.get('sync', []):
+                if replace(point['action']) != point['action']:
+                    raise ValueError('performance sync requires asset remapping; put reference bindings in setup instead')
     instructions = '\n'.join([converted['setup']]
         + [s[k] for s in converted['shots'] for k in ('visual', 'camera')]
-        + [line['delivery'] for line in converted['lines']])
+        + [line['delivery'] for line in converted['lines']]
+        + [prompt_contract.performance_text(beat) for line in converted['lines']
+           for beat in line.get('performance', [])])
     video_dependency = re.search(
             r'原片|源片|原视频|源视频|参考视频|(?:reference|source|original)\s+(?:video|clip|footage)',
             instructions, re.I)
@@ -147,11 +156,24 @@ def audio_text(plan):
     time = prompt_contract.format_time
     parts = ['声音交接；保持以下台词原字、角色、时点和语气。每句仅一次。']
     for line in plan['lines']:
+        if 'speech_by_shot' in line:
+            parts.append(f"【{line['speaker']}】{line['delivery']}。跨镜连续，画内本人开口。")
+            for shot in plan['shots']:
+                sid = shot['id']
+                if sid in line['visibility']:
+                    a, b = max(shot['start'], line['start']), min(shot['end'], line['end'])
+                    parts.append(f"【{time(a)}—{time(b)}秒｜{sid}｜{line['visibility'][sid]}】"
+                                 f"“{line['speech_by_shot'][sid]}”")
+            parts.extend(prompt_contract.performance_text(beat, line['performance'][i-1] if i else None)
+                         for i, beat in enumerate(line['performance']))
+            continue
         visible = '，'.join(
             f"{time(max(shot['start'], line['start']))}—{time(min(shot['end'], line['end']))}秒"
             f"{line['visibility'][shot['id']]}（{shot['id']}）"
             for shot in plan['shots'] if shot['id'] in line['visibility'])
         parts.append(f"【{time(line['start'])}—{time(line['end'])}秒】{line['speaker']}，{visible}，{line['delivery']}\n“{line['text']}”")
+        parts.extend(prompt_contract.performance_text(beat, line['performance'][i-1] if i else None)
+                     for i, beat in enumerate(line.get('performance', [])))
     return '\n\n'.join(parts) + '\n'
 
 
@@ -173,10 +195,17 @@ def render_target(plan, target, sound_handoff=False):
         else:
             body = shot['visual'] + '\n' + shot['camera']
         parts.append(label + '\n' + body)
+        if plan.get('performance_contract') == 1:
+            linked = prompt_contract.shot_dialogue(plan, shot, include_speech=not sound_handoff)
+            if linked:
+                parts.append(linked)
     if target == 'wan':
         parts.append('稳定场景与身份：\n' + plan['setup'])
     if plan['lines']:
-        parts.append('声音由独立时间轴后期交接，此画面任务不生成对白。' if sound_handoff else audio_text(plan).rstrip())
+        if sound_handoff:
+            parts.append('声音由独立时间轴后期交接，此画面任务不生成对白。')
+        elif plan.get('performance_contract') != 1:
+            parts.append(audio_text(plan).rstrip())
     return '\n\n'.join(parts) + '\n'
 
 
