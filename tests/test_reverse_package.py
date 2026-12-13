@@ -75,6 +75,17 @@ class ReversePackageTest(unittest.TestCase):
         for name, sha in receipt['files'].items():
             self.assertEqual(package.digest(self.root / 'out' / name), sha)
 
+    def test_over_limit_routes_to_segmentation_before_single_prompt(self):
+        self.data['duration'] = self.data['shots'][0]['end'] = 31
+        self.data['evidence'][1].update(start=30.9, end=30.9)
+        for fact in self.data['facts']:
+            fact['end'] = 31
+        receipt = self.compile(english=True)
+        self.assertEqual(receipt['status'], 'needs_segmentation')
+        for suffix in ('', '-en'):
+            self.assertIn(f'plan{suffix}.json', receipt['files'])
+            self.assertNotIn(f'prompt{suffix}.md', receipt['files'])
+
     def test_missing_anchor_and_wrong_shot_rejected(self):
         self.data['required_anchors'].append('missing')
         self.assertTrue(self.errors())

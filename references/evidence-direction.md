@@ -44,7 +44,7 @@ python scripts/reverse_package.py 任务目录/observations.json --output 任务
 python scripts/prompt_contract.py check 任务目录/direction-v001/plan.json 任务目录/direction-v001/prompt.md
 ```
 
-输出 `plan.json/prompt.md`、`VIDEO.md` 导航、`timeline.md`、逐镜文件、实体表、待核实问题、补帧时间数组和指纹 manifest；使用新目录，不覆盖。VIDEO.md 只是本项目的渐进读取索引，**未声称兼容外部 videomd 规范**。所有输出仍是 draft / semantic_review=pending，不代表看片、审批或成片验收已完成。
+超过 30 秒时 direct 返回 `needs_segmentation`，保留全片计划和证据，不生成整片提示词。按[长片流程](segment-handoff.md)准备交接证据，运行分段工具后逐段检查。review_first 始终先等审稿。短片 direct 输出 `plan.json/prompt.md`、`VIDEO.md` 导航、`timeline.md`、逐镜文件、实体表、待核实问题、补帧时间数组和指纹 manifest；使用新目录，不覆盖。VIDEO.md 只是本项目的渐进读取索引，**未声称兼容外部 videomd 规范**。所有输出仍需语义复核，不代表看片、审批或成片验收已完成。
 
 待核实项可直接交给现有抽帧工具：
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import model_export
@@ -70,6 +71,154 @@ class LongForm(unittest.TestCase):
 
     def run_split(self, maximum=30, minimum=0):
         return segment_plan.segment(self.source(), maximum, self.data, self.root, minimum)
+
+    def test_any_length_full_delivery(self):
+        edge = self.data['boundaries'][0]
+        for total, maximum, minimum, expected in (
+                (30, 30, 5, [30]), (31, 30, 5, [26, 5]), (45, 15, 5, [15]*3),
+                (70, 90, 5, [30, 30, 10]), (700, 30, 5, [30]*23 + [10])):
+            with self.subTest(total=total):
+                stops = list(range(5, total, 5))
+                if total == 31:
+                    stops.append(26)
+                stops = sorted(stops)
+                shots, lines = [], []
+                for a, b in zip([0, *stops], [*stops, total]):
+                    sid = f's{a}'
+                    shots.append(dict(id=sid, start=a, end=b, visual='店员展示小盒。', camera='固定中景'))
+                    lines.append(dialogue(sid, a, a+.8, f'看{a}。', {sid: '画内'}, [(sid, a, a+.8)]))
+                self.plan.update(duration=total, shots=shots, lines=lines,
+                                 authoritative_copy=''.join(line['text'] for line in lines))
+                self.data['assets'] = self.data['assets'][:3]
+                self.data['on_screen'] = {s['id']: ['店员', '商品'] for s in shots}
+                self.data['boundaries'] = [dict(edge, time=t) for t in stops]
+                source, cont = self.root/'source.json', self.root/'continuity.json'
+                source.write_bytes(self.source())
+                cont.write_bytes(encode(self.data))
+                bundle = self.root / f'out-{total}'
+                report = segment_plan.write_segments(source, bundle, maximum, cont, minimum)
+                parts = report['segments']
+                self.assertEqual([x['local_end'] for x in parts], expected)
+                self.assertEqual([x['source_start'] for x in parts], [0, *report['selected_cuts']])
+                self.assertEqual([x['source_end'] for x in parts], [*report['selected_cuts'], total])
+                self.assertEqual((bundle/'打开我.html').exists(), total > 30)
+                if total > 30:
+                    self.assertEqual(len(self.page(bundle)['groups']), len(expected))
+                    self.assertTrue((bundle/report['delivery']['archive']).is_file())
+                timeline = (bundle/'timeline.md').read_text(encoding='utf8')
+                copy = []
+                for n, part in enumerate(parts, 1):
+                    folder = bundle / f'segment-{n:03d}'
+                    for name in ('prompt.md', 'uploads.md', 'audio.md'):
+                        self.assertIn(f'{folder.name}/{name}', timeline)
+                        self.assertTrue((folder/name).is_file())
+                    local = json.loads((folder/'plan.json').read_bytes())
+                    self.assertEqual(local['shots'][0]['start'], 0)
+                    self.assertEqual(local['shots'][-1]['end'], expected[n-1])
+                    self.assertEqual([r['sha256'] for r in part['assets']],
+                                     [a['sha256'] for a in self.data['assets']])
+                    copy.append(local['authoritative_copy'])
+                self.assertEqual(''.join(copy), self.plan['authoritative_copy'])
+
+    def page(self, folder):
+        html = (folder/'打开我.html').read_text(encoding='utf8')
+        return json.loads(html.split('id="data">')[1].split('</script>')[0])
+
+    def deliver(self):
+        source, manifest = self.root/'source.json', self.root/'continuity.json'
+        source.write_bytes(self.source())
+        manifest.write_bytes(encode(self.data))
+        target = self.root/'out'
+        segment_plan.write_segments(source, target, 30, manifest)
+        return target
+
+    def test_offline_delivery_exact_copies_and_private_material_excluded(self):
+        title = '书桌</script><script>alert(1)</script>'
+        self.data.update(title=title)
+        self.data['assets'][-1].update(grid_size=16, cells={'b': [13, 14], 'c': [15, 16]})
+        self.data['anchor'] = self.asset('start.mp4', kind='video', start=0, end=1)
+        folder = self.deliver()
+        with zipfile.ZipFile(folder/'即梦分段交付.zip') as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertNotIn('guide.txt', str(archive.namelist()))
+            self.assertFalse(any(item.endswith('.json') for item in archive.namelist()))
+            archive.extractall(self.root/'moved')
+        moved = self.root/'moved'
+        html = (moved/'打开我.html').read_text(encoding='utf8')
+        self.assertNotIn(title, html)
+        self.assertNotIn(str(self.root), html)
+        page = self.page(moved)
+        self.assertEqual(page['title'], title)
+        for i, group in enumerate(page['groups'], 1):
+            main, plain = group['modes'][:2]
+            self.assertEqual(main['prompt'], (folder/f'segment-{i:03d}'/'prompt.md').read_text(encoding='utf8'))
+            self.assertIn(main['prompt'], (moved/'全部提示词.txt').read_text(encoding='utf8'))
+            self.assertEqual(plain['media'], [])
+            self.assertNotRegex(plain['prompt'], r'@(图片|视频|音频)')
+            for media in main['media']:
+                self.assertIn(media['token'], main['prompt'])
+                self.assertTrue((moved/media['path']).read_bytes().startswith(b'synthetic'))
+        self.assertEqual(page['groups'][0]['modes'][0]['media'][0]['token'], '@视频1')
+        self.assertIn('15、16格', page['groups'][1]['modes'][2]['prompt'])
+
+    def test_retake_rebuilds_local_clock_and_rebinds_only_its_references(self):
+        self.data['assets'][-1]['cells'] = {'c':[1, 2]}
+        self.plan['lines'] = self.plan['lines'][::2]
+        self.plan['authoritative_copy'] = '看这里。真不错！'
+        self.data['assets'].append(self.asset('another.png', role='storyboard', cells={'b':[1]}))
+        modes = self.page(self.deliver())['groups'][1]['modes']
+        self.assertEqual(len(modes), 4)
+        fix = modes[2]
+        self.assertIn('1—30 秒', fix['hint'])
+        self.assertIn('31—60 秒', fix['hint'])
+        self.assertIn('【0—29秒】', fix['prompt'])
+        self.assertIn('(末态 29s)', fix['prompt'])
+        self.assertNotIn('捧起小盒', fix['prompt'])
+        self.assertEqual([r['token'] for r in fix['media']], ['@图片1', '@图片2'])
+        self.assertNotIn('@图片3', fix['prompt'])
+
+    def test_no_retake_cuts_speech(self):
+        self.data['assets'][-1]['cells'] = {'b':[1, 2]}
+        group = self.page(self.deliver())['groups'][1]
+        self.assertEqual(len(group['modes']), 2)
+        self.assertIn('跨句', str(group['notes']))
+
+    def test_text_only_archive(self):
+        self.data.update(reference_mode='text_only', assets=[])
+        folder = self.deliver()
+        self.assertTrue(all(len(g['modes']) == 1 and not g['modes'][0]['media']
+                            for g in self.page(folder)['groups']))
+        with zipfile.ZipFile(folder/'即梦分段交付.zip') as archive:
+            self.assertTrue(all(n.endswith(('.html', '.txt')) for n in archive.namelist()))
+
+    def test_no_active_file_in_portable_archive(self):
+        self.data['assets'][0] = self.asset('not-a-picture.html', role='product', entity='商品')
+        with self.assertRaisesRegex(ValueError, '媒体格式'):
+            self.deliver()
+        self.assertFalse((self.root/'out').exists())
+
+    def test_default_cap_and_blocked_cut(self):
+        raw = self.source()
+        self.assertEqual(segment_plan.segment(raw, continuity=self.data, continuity_base=self.root)[1]
+                         ['selected_cuts'], [30, 60])
+        with self.assertRaisesRegex(ValueError, 'segment_plan'):
+            model_export.adapt(self.plan, 'jimeng')
+        with self.assertRaisesRegex(ValueError, 'segment_plan'):
+            prompt_contract.render(self.plan)
+        # A sentence spans the tempting 30s cut. Only the 29s handoff is safe.
+        self.plan.update(duration=58, shots=[
+            dict(id=sid, start=a, end=b, visual='店员持盒。', camera='中景')
+            for sid, a, b in [('a', 0, 29), ('b', 29, 30), ('c', 30, 58)]])
+        line = dialogue('talk', 29.2, 31, '看这里。', {'b':'画内', 'c':'画内'},
+                        [('b', 29.2, 30), ('c', 30, 31)])
+        line['speech_by_shot'] = {'b':'看', 'c':'这里。'}
+        self.plan.update(lines=[line], authoritative_copy=line['text'])
+        self.data['on_screen'] = {sid: ['店员', '商品'] for sid in 'abc'}
+        self.data['boundaries'][1]['time'] = 29
+        local, report = self.run_split()
+        self.assertEqual(report['speech_blocked_cuts'], [30])
+        self.assertEqual(report['selected_cuts'], [29])
+        self.assertEqual(local[1]['authoritative_copy'], line['text'])
 
     def test_independent_uploads_and_local_clocks(self):
         self.root.joinpath('source.json').write_bytes(self.source())

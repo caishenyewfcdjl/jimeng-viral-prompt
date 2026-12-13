@@ -10,6 +10,15 @@ import re
 from pathlib import Path
 
 
+# Project editing policy. A shorter model limit takes precedence.
+TAKE_LIMIT = 30
+
+
+def require_single_take(plan):
+    if plan['duration'] > TAKE_LIMIT:
+        raise ValueError(f"全片 {plan['duration']} 秒超过 {TAKE_LIMIT} 秒，请用 segment_plan.py 和交接证据逐段导出。")
+
+
 NO_TEXT = '严禁出现字幕及任何画面叠加文案。对白仅通过声音呈现，保留产品实物包装原有印刷。'
 DEFAULT_PROHIBITIONS_PATH = Path(__file__).resolve().parents[1] / 'assets' / 'default-prohibitions.txt'
 PERFORMANCE_FIELDS = ('meaning', 'emotion', 'voice', 'action', 'focus')
@@ -242,6 +251,12 @@ def render(plan):
     errors, _ = check(plan)
     if errors:
         raise ValueError('\n'.join(errors))
+    require_single_take(plan)
+    return _render_checked(plan)
+
+
+def _render_checked(plan):
+    # Historical long prompts remain auditable, even though new takes are capped.
     parts = [NO_TEXT, plan['setup']]
     for shot in plan['shots']:
         parts.append(f"【{format_time(shot['start'])}—{format_time(shot['end'])}秒】\n{shot['visual']}\n{shot['camera']}")
@@ -265,7 +280,7 @@ def render(plan):
 def check_delivery(plan, prompt):
     errors, warnings = check(plan)
     if not errors:
-        expected = render(plan)
+        expected = _render_checked(plan)
         if expected != prompt.replace('\r\n', '\n'):
             diff = list(difflib.unified_diff(expected.splitlines(), prompt.splitlines(),
                                            fromfile='reviewed plan', tofile='delivered prompt'))
