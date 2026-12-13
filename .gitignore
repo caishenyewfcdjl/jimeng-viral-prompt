@@ -16,3 +16,10 @@ sync-state/
 *.png
 *.jpg
 *.jpeg
+
+# Local long-form handoffs can include private reference media.
+打开我.html
+即梦分段交付.zip
+全部提示词.txt
+分组总表.txt
+第[0-9][0-9][0-9]*段/

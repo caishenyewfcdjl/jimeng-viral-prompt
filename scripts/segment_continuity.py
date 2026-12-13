@@ -136,9 +136,12 @@ def validate(data, plan, boundaries, inside, base, evidence):
                     if not isinstance(cells[sid], list) or not cells[sid]:
                         raise ValueError('storyboard requires cell numbers')
                     numbers.extend(cells[sid])
-            if (not all(type(n) is int and 1 <= n <= 12 for n in numbers)
+            size = item.get('grid_size', 12)
+            if type(size) is not int or size not in (12, 16):
+                raise ValueError('storyboard grid_size must be 12 or 16')
+            if (not all(type(n) is int and 1 <= n <= size for n in numbers)
                     or sorted(set(numbers)) != numbers):
-                raise ValueError('storyboard cells must follow viewing order from 1 to 12')
+                raise ValueError(f'storyboard cells must follow viewing order from 1 to {size}')
         elif role in ('product', 'character', 'sound'):
             if who not in entities or (role == 'sound' and who not in people) or (role, who) in bound:
                 raise ValueError('bind one master reference per role and entity')

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>即梦分段提示词</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f5f2;color:#28221f;font:15px/1.7 "Microsoft YaHei",sans-serif}
+main{max-width:1280px;margin:auto;padding:26px}
+header,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header{border-bottom:1px solid #ddd3cc;padding-bottom:16px}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:25px;overflow-wrap:anywhere}
+h2{font-size:22px}
+h3{font-size:16px;margin:14px 0 7px}
+small,a,summary,#status{color:#801c3b}
+a{text-underline-offset:4px}
+small{font-weight:bold;letter-spacing:2px}
+article{display:grid;grid-template-columns:245px minmax(0,1fr);gap:24px;margin-top:18px}
+nav{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+button,select{font:inherit;background:white;color:inherit;border:1px solid #dad2cd;border-radius:8px;padding:7px 12px;cursor:pointer;max-width:100%}
+nav button{text-align:left;width:100%;background:transparent;border-color:transparent;margin-bottom:6px}
+nav span{display:block;color:#70625c;font-size:13px}
+button:hover,select:hover,nav button[aria-current=true]{border-color:#852644;color:#801c3b;background:white}
+section{border-radius:14px;padding:22px;background:white;min-width:0;box-shadow:0 3px 15px #38160908}
+details{margin-top:12px;font-size:14px}
+summary{font-weight:bold;cursor:pointer}
+#guide,#check{background:#efe9e3;border-radius:8px;padding:9px 13px}
+#check{background:#f8f3ef}
+#rail{display:flex;gap:12px;flex-wrap:wrap}
+figure{width:142px;font-size:12px;overflow-wrap:anywhere}
+figure a{display:block;text-decoration:none}
+figure b{font-size:14px;display:block}
+img,video,audio{display:block;width:100%;height:115px;object-fit:contain;background:#f7f5f2;border-radius:6px}
+audio{height:54px}
+#hint,#meta,figure p{color:#665954;font-size:14px}
+figure p{font-size:12px}
+#copy{background:#801c3b;color:white;border-color:#801c3b;font-weight:bold}
+#status{font-size:13px}
+.row{margin-top:15px}
+pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+#text{padding:14px 16px;line-height:1.9;background:#faf9f7;border:1px solid #e6e1dc;border-radius:8px}
+@media(max-width:780px){
+main,section{padding:12px}article{display:block}nav{display:flex;gap:5px;position:static;margin-bottom:10px}
+nav button{min-width:180px}h1{font-size:21px}figure{width:min(130px,46%)}}
+</style>
+</head>
+<body>
+<main>
+<header><div><small>即梦　/　分段制作</small><h1 id="title"></h1></div>
+<div><b id="total"></b>　<a href="全部提示词.txt">全部正文</a>　<a href="分组总表.txt">分组总表</a></div></header>
+<details id="guide"><summary>第一次使用　选段 → 选模式 → 上传本段素材 → 复制提示词 → 在即梦核对 @ 绑定</summary>
+完整解压后打开本页。每段从 0 秒计时，按所选模式的清单顺序上传，图片、音频、视频各自从 1 编号。
+只复制提示词正文。更换模式后请重新核对素材与编号。生成前检查实际可选时长和素材权限。
+连续镜头先验收前一段有效尾帧和声音，再用更新后的接画素材。此页为制作草稿，未提交生成。</details>
+<article><aside><nav id="nav" aria-label="选择分段"></nav></aside>
+<section>
+<h2 id="name"></h2><p id="meta"></p>
+<div class="row"><select id="mode" aria-label="选择提示词"></select><span id="hint"></span></div>
+<h3 id="upload"></h3><div id="rail"></div>
+<details id="check"><summary>接画与核对</summary><pre id="notes"></pre></details>
+<div class="row"><b>即梦提示词</b><div><span role="status" id="status"></span>　<button id="copy">复制本段提示词</button></div></div>
+<pre id="text"></pre>
+<details><summary>配音和口型对照　仅供核对</summary><pre id="voice"></pre></details>
+</section></article>
+</main>
+<script type="application/json" id="data">/*DELIVERY*/</script>
+<script>
+const el=id=>document.getElementById(id);
+const data=JSON.parse(el('data').textContent);
+document.title=el('title').textContent=data.title;
+el('total').textContent=data.total;
+let group;
+function show(i){
+  group=data.groups[i];
+  [...el('nav').children].forEach((button,j)=>button.setAttribute('aria-current',i===j));
+  el('name').textContent=group.name+'　'+group.join;
+  el('notes').textContent=group.notes.join('\n');
+  el('check').hidden=!group.notes.length;
+  el('check').open=group.join==='同镜续拍';
+  el('mode').replaceChildren(...group.modes.map(item=>new Option(item.label)));
+  el('mode').selectedIndex=0;
+  display();
+}
+function display(){
+  const mode=group.modes[el('mode').selectedIndex];
+  el('meta').textContent='全片 '+group.clock+'　·　当前生成 '+mode.duration+' 秒　·　'+mode.shots+' 个镜头';
+  el('hint').textContent=mode.hint;
+  el('upload').textContent=mode.media.length?'上传顺序　'+mode.media.length+' 份素材 · 点击文件名查看':'本模式无随附素材';
+  el('rail').replaceChildren();
+  mode.media.forEach((item,i)=>{
+    const figure=document.createElement('figure'), link=document.createElement('a');
+    const preview=document.createElement(item.kind==='image'?'img':item.kind);
+    const label=document.createElement('b'), note=document.createElement('p');
+    link.href=item.path;
+    link.target='_blank';
+    link.rel='noopener';
+    label.textContent=(i+1)+' · '+item.token;
+    note.textContent=item.purpose;
+    preview.onerror=()=>{preview.replaceWith('预览不可用，请核对文件');};
+    if(item.kind==='image'){preview.alt=item.token;link.append(preview);}
+    else{preview.controls=true;preview.preload='metadata';figure.append(preview);}
+    preview.src=item.path;
+    link.append(label,item.path.split('/').pop());
+    figure.append(link,note);
+    el('rail').append(figure);
+  });
+  el('text').textContent=mode.prompt;
+  el('voice').textContent=mode.voice;
+  el('status').textContent=mode.prompt.length+' 字符';
+  el('copy').textContent=mode.label.startsWith('单图')?'复制补拍提示词':'复制本段提示词';
+}
+data.groups.forEach((g,i)=>{
+  const button=document.createElement('button'), sub=document.createElement('span');
+  sub.textContent=g.clock+' · '+g.modes[0].duration+' 秒 · '+g.modes[0].media.length+' 份素材';
+  button.append(g.name+'　'+g.join,sub);
+  button.onclick=()=>{show(i);button.scrollIntoView({block:'nearest',inline:'nearest'});};
+  el('nav').append(button);
+});
+el('mode').onchange=display;
+el('copy').onclick=async()=>{
+  const text=el('text').textContent;
+  try{await navigator.clipboard.writeText(text);}
+  catch{
+    if(text!==el('text').textContent)return;
+    const selection=window.getSelection(),range=document.createRange();
+    range.selectNodeContents(el('text'));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    let ok=false;
+    try{ok=document.execCommand('copy');}catch{}
+    if(!ok){el('status').textContent='已选中，请手动复制';return;}
+  }
+  if(text===el('text').textContent)el('status').textContent='已复制';
+};
+show(0);
+</script>
+</body>
+</html>

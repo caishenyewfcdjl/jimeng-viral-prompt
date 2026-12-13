@@ -10,6 +10,7 @@ import tempfile
 
 from prompt_contract import TAKE_LIMIT, check, render
 import segment_continuity as continuity_v2
+import segment_delivery
 from segment_continuity import offset
 from revise_plan import loads
 
@@ -111,6 +112,40 @@ def choose_cuts(duration, maximum, minimum, usable, blocked, interior):
     return selected
 
 
+def local_plan(plan, continuity, start, end, version, boundaries, legacy_states=False):
+    """Use the same clock conversion for complete takes and safe storyboard retakes."""
+    source_shots = (continuity_v2.local_shots(plan, continuity, start, end) if version == 2 else
+                    [s for s in plan['shots'] if start <= s['start'] and s['end'] <= end])
+    source_lines = [line for line in plan['lines'] if start <= line['start'] < end]
+    local = {key: copy.deepcopy(plan[key]) for key in ('setup',)}
+    if 'performance_contract' in plan:
+        local['performance_contract'] = plan['performance_contract']
+    local.update(duration=offset(end, start), shots=copy.deepcopy(source_shots), lines=copy.deepcopy(source_lines),
+                 authoritative_copy=''.join(line['text'] for line in source_lines))
+    state_parts = []
+    if legacy_states:
+        state_parts.append('本段独立生成，人物和物品稳定身份如下。\n' + '\n'.join(
+            f'{entity}。{description}' for entity, description in continuity['entities'].items()))
+        if start:
+            state_parts.append('本段首帧采用以下人物与物品状态；仅约束首帧。\n' + '\n'.join(
+                f'{entity}。{state}' for entity, state in boundaries[start]['incoming'].items()))
+        if end != plan['duration']:
+            state_parts.append('本段末帧采用以下人物与物品状态；仅约束末帧。\n' + '\n'.join(
+                f'{entity}。{state}' for entity, state in boundaries[end]['outgoing'].items()))
+        local['setup'] += '\n\n' + '\n\n'.join(state_parts)
+    for item in local['shots'] + local['lines']:
+        item['start'] = offset(item['start'], start)
+        item['end'] = offset(item['end'], start)
+    for line in local['lines']:
+        for key in ('performance', 'performance_en'):
+            for beat in line.get(key, []):
+                beat['start'] = offset(beat['start'], start)
+                beat['end'] = offset(beat['end'], start)
+                for point in beat.get('sync', []):
+                    point['time'] = offset(point['time'], start)
+    return local
+
+
 def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, minimum=0):
     """Return draft plans and a receipt. Semantic truth of cuts/states needs review."""
     plan = loads(raw)
@@ -142,10 +177,10 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
     inside = continuity_v2.split_points(continuity, plan) if version == 2 else set()
     cuts = sorted(set(cuts) | inside)
     blocked = [cut for cut in cuts if any(line['start'] < cut < line['end'] for line in plan['lines'])]
-    entities, boundaries = {}, {}
+    boundaries = {}
     if continuity is not None:
         base = Path(continuity_base or '.')
-        entities, boundaries = validate_continuity(continuity, raw, cuts, base)
+        _, boundaries = validate_continuity(continuity, raw, cuts, base)
         if version == 2:
             continuity_v2.validate(continuity, plan, boundaries, inside, base, evidence)
     duration = plan['duration']
@@ -153,35 +188,8 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
     selected = choose_cuts(duration, maximum, minimum, usable, blocked, inside)
     segments, mappings = [], []
     for index, (start, end) in enumerate(zip(selected, selected[1:]), 1):
-        source_shots = (continuity_v2.local_shots(plan, continuity, start, end) if version == 2 else
-                        [s for s in plan['shots'] if start <= s['start'] and s['end'] <= end])
-        source_lines = [line for line in plan['lines'] if start <= line['start'] < end]
-        local = {key: copy.deepcopy(plan[key]) for key in ('setup',)}
-        if 'performance_contract' in plan:
-            local['performance_contract'] = plan['performance_contract']
-        local.update(duration=offset(end, start), shots=copy.deepcopy(source_shots), lines=copy.deepcopy(source_lines),
-                     authoritative_copy=''.join(line['text'] for line in source_lines))
-        state_parts = []
-        if version == 1 and len(selected) > 2:
-            state_parts.append('本段独立生成，人物和物品稳定身份如下。\n' + '\n'.join(
-                f'{entity}。{description}' for entity, description in entities.items()))
-            if start:
-                state_parts.append('本段首帧采用以下人物与物品状态；仅约束首帧。\n' + '\n'.join(
-                    f'{entity}。{state}' for entity, state in boundaries[start]['incoming'].items()))
-            if end != duration:
-                state_parts.append('本段末帧采用以下人物与物品状态；仅约束末帧。\n' + '\n'.join(
-                    f'{entity}。{state}' for entity, state in boundaries[end]['outgoing'].items()))
-            local['setup'] += '\n\n' + '\n\n'.join(state_parts)
-        for item in local['shots'] + local['lines']:
-            item['start'] = offset(item['start'], start)
-            item['end'] = offset(item['end'], start)
-        for line in local['lines']:
-            for key in ('performance', 'performance_en'):
-                for beat in line.get(key, []):
-                    beat['start'] = offset(beat['start'], start)
-                    beat['end'] = offset(beat['end'], start)
-                    for point in beat.get('sync', []):
-                        point['time'] = offset(point['time'], start)
+        local = local_plan(plan, continuity, start, end, version, boundaries,
+                           legacy_states=version == 1 and len(selected) > 2)
         # Visibility references stay on original shot IDs; no sentence is duplicated.
         local_errors, local_warnings = check(local)
         if local_errors:
@@ -189,8 +197,8 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
         segments.append(local)
         mappings.append(dict(segment=index, source_start=start, source_end=end,
                              local_start=0, local_end=local['duration'],
-                             shot_ids=[s['id'] for s in source_shots],
-                             line_ids=[line['id'] for line in source_lines],
+                             shot_ids=[s['id'] for s in local['shots']],
+                             line_ids=[line['id'] for line in local['lines']],
                              incoming=copy.deepcopy(boundaries[start]) if start else None,
                              outgoing=copy.deepcopy(boundaries[end]) if end != duration else None,
                              status='draft', semantic_review='unreviewed',
@@ -253,6 +261,12 @@ def write_segments(plan_file, output, maximum=TAKE_LIMIT, continuity_file=None, 
                     entry['handoff_sha256'] = {name: digest(payload) for name, payload in files.items()}
             if receipt['schema_version'] == 2:
                 (folder / 'timeline.md').write_text(continuity_v2.timeline(plans, receipt), encoding='utf-8')
+            if receipt['source_duration'] > TAKE_LIMIT:
+                source = loads(raw)
+                def subset(start, end):
+                    return local_plan(source, continuity, start, end, 2, {})
+                receipt['delivery'] = segment_delivery.publish(
+                    folder, plans, receipt, continuity, Path(continuity_file).resolve().parent, subset)
             (folder / 'segments.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2,
                                                             allow_nan=False) + '\n', encoding='utf-8')
             if output.exists() or output.is_symlink():
@@ -276,7 +290,8 @@ def main():
         print(json.dumps(dict(output=str(args.output.resolve()), status=receipt['status'],
                               semantic_review=receipt['semantic_review'],
                               duration=receipt['source_duration'], max_duration=receipt['max_duration'],
-                              segments=len(receipt['segments']), joins=len(receipt['selected_cuts'])), ensure_ascii=False))
+                              segments=len(receipt['segments']), joins=len(receipt['selected_cuts']),
+                              **receipt.get('delivery', {})), ensure_ascii=False))
     except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
         print(json.dumps({'error': str(exc)}, ensure_ascii=False))
         raise SystemExit(1)
