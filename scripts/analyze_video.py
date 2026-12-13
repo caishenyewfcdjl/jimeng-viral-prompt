@@ -42,7 +42,7 @@ def frame_timeline(source, video, max_duration, max_decoded_frames=100000):
         def stop():
             expired.set()
             process.kill()
-        timer = threading.Timer(max(30, min(300, max_duration * 2)), stop)
+        timer = threading.Timer(300 if max_duration is None else max(30, min(300, max_duration * 2)), stop)
         timer.daemon = True
         timer.start()
         try:
@@ -63,7 +63,7 @@ def frame_timeline(source, video, max_duration, max_decoded_frames=100000):
                 timestamp = (decoded - origin) * time_base
                 if previous is not None and timestamp < previous:
                     raise ValueError('Decoded presentation timestamps move backwards; segment and inspect source')
-                if timestamp > max_duration:
+                if max_duration is not None and timestamp > max_duration:
                     raise ValueError('Decoded video duration exceeds --max-duration')
                 previous = timestamp
                 duration = integer('duration')
@@ -126,11 +126,21 @@ def select_frames(frames, requests):
     return result
 
 
+def selection_expression(indexes):
+    """Bound filter recursion and work per frame for long, sparse selections."""
+    if len(indexes) <= 16:
+        return '+'.join(f'eq(n,{index})' for index in indexes)
+    mid = len(indexes) // 2
+    left = selection_expression(indexes[:mid])
+    right = selection_expression(indexes[mid:])
+    return f'if(lt(n,{indexes[mid]}),{left},{right})'
+
+
 def extract_selected(source, out, selected):
     """One extraction pass; confirm emitted PTS before associating files with evidence."""
     unique = {entry['source_frame_index']: entry for entry in selected}
     indexes = sorted(unique)
-    expression = '+'.join(f'eq(n,{index})' for index in indexes)
+    expression = selection_expression(indexes)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.filter', delete=False,
                                       dir=out) as handle:
         filter_file = Path(handle.name)
@@ -234,7 +244,7 @@ def analyze(args):
     frame_index, timing = frame_timeline(source, video, args.max_duration,
                                          getattr(args, 'max_decoded_frames', 100000))
     duration, duration_basis, visual_end = decoded_duration(frame_index, video)
-    if not math.isfinite(duration) or duration <= 0 or duration > args.max_duration:
+    if not math.isfinite(duration) or duration <= 0 or (args.max_duration is not None and duration > args.max_duration):
         raise ValueError('Duration outside requested limit; segment long material or set --max-duration')
     cuts, detector = detect_cuts(source, duration, args)
     focus = json.loads(Path(args.focus_times).read_text(encoding='utf-8-sig')) if args.focus_times else []
@@ -332,14 +342,15 @@ def main():
     parser.add_argument('--focus-times', help='Local JSON array of speech/action timestamps needing closer evidence')
     parser.add_argument('--dense-step', type=float, default=0.25)
     parser.add_argument('--step', type=float, default=0.5)
-    parser.add_argument('--max-frames', type=int, default=300)
-    parser.add_argument('--max-duration', type=float, default=60)
+    parser.add_argument('--max-frames', type=int, default=10000)
+    parser.add_argument('--max-duration', type=float, help='Optional source cap, independent of take duration')
     parser.add_argument('--max-decoded-frames', type=int, default=100000,
                         help='Bound the one-pass decoded timestamp index; does not retain video pixels')
     args = parser.parse_args()
     if (not 0 < args.scene_threshold < 1 or args.max_frames < 1 or not 1 <= args.max_decoded_frames <= 1000000
+            or (args.max_duration is not None and (not math.isfinite(args.max_duration) or args.max_duration <= 0))
             or not all(math.isfinite(v) and v > 0 for v in
-                       (args.max_duration, args.adaptive_threshold, args.min_scene_seconds, args.min_content_val))):
+                       (args.adaptive_threshold, args.min_scene_seconds, args.min_content_val))):
         parser.error('Invalid threshold or limits')
     try:
         analyze(args)

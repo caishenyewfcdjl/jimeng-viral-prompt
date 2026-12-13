@@ -360,6 +360,10 @@ def compile_package(source, output, english=False):
     temporary = Path(tempfile.mkdtemp(prefix='.reverse-', dir=output.parent))
     try:
         direct = data.get('delivery', 'direct') == 'direct'
+        long_form = plans['zh']['duration'] > prompt_contract.TAKE_LIMIT
+        status = 'waiting_for_review' if not direct else ('needs_segmentation' if long_form else 'draft')
+        if long_form:
+            warnings.append('全片超过 30 秒。核对计划和交接证据后，用 segment_plan.py 分段导出，禁止整片直投。')
         files = {}
         def write(name, value):
             path = temporary / name
@@ -368,10 +372,12 @@ def compile_package(source, output, english=False):
             files[name] = digest(path)
         write('plan.json', json.dumps(plans['zh'], ensure_ascii=False, indent=2) + '\n')
         if direct:
-            write('prompt.md', prompt_contract.render(plans['zh']))
+            if not long_form:
+                write('prompt.md', prompt_contract.render(plans['zh']))
             if english:
                 write('plan-en.json', json.dumps(plans['en'], ensure_ascii=False, indent=2) + '\n')
-                write('prompt-en.md', prompt_contract.render(plans['en']))
+                if not long_form:
+                    write('prompt-en.md', prompt_contract.render(plans['en']))
         timeline = ['# Timeline', '', 'Evidence-linked index; not a visual approval or VIDEO.md standard certification.', '']
         facts = {f['id']: f for f in data['facts']}
         bindings = {}
@@ -396,11 +402,11 @@ def compile_package(source, output, english=False):
         write('open-questions.json', json.dumps(questions, ensure_ascii=False, indent=2) + '\n')
         focus = sorted({t for q in questions for t in (q['start'], (q['start'] + q['end']) / 2, q['end'])})
         write('focus-times.json', json.dumps(focus) + '\n')
-        write('VIDEO.md', '# Reverse package\n\nStatus: ' + ('draft' if direct else 'waiting_for_review') +
+        write('VIDEO.md', '# Reverse package\n\nStatus: ' + status +
               '\n\nRead [timeline](timeline.md), then only the shot files needed.\n'
               '\nThis is a local navigation index, not a claim of videomd schema compatibility.\n'
               '\nNo model, translation service, upload, or generation was invoked.\n')
-        receipt = dict(schema_version=1, status='draft' if direct else 'waiting_for_review',
+        receipt = dict(schema_version=1, status=status,
                        source_sha256=digest(source), files=files, facts=bindings,
                        evidence={e['id']: dict(sha256=e['sha256'], channel=e['channel']) for e in data['evidence']},
                        semantic_review='pending', translation_review='pending' if english else 'not_requested',

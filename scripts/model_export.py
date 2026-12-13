@@ -69,6 +69,7 @@ def adapt(plan, target, profile=None, assets=None, reference_mode='product_image
     errors, warnings = prompt_contract.check(plan)
     if errors:
         raise ValueError('\n'.join(errors))
+    prompt_contract.require_single_take(plan)
     if reference_mode not in ('product_image_only', 'text_only', 'multimodal'):
         raise ValueError('unknown reference mode')
     if profile is not None:

@@ -296,6 +296,15 @@ def timeline(plans, receipt):
     """A cutting sheet for editors, never pasted into a generation request."""
     rows = ['# 全片交接和校对', '', '按全片时间拼接。各段单独生成，使用各自的上传清单和局部时间。',
             '每次接画先核对两侧姿态、手指、握持点、镜头速度、光线和声音。听一遍整句，确认没有重说或吞字。']
+    rows.extend(['', f"全片 {sec(receipt['source_duration'])} 秒，单段上限 {sec(receipt['max_duration'])} 秒，"
+                 f"共 {len(plans)} 段，逐一复核 {len(plans)-1} 个接点。", '',
+                 '|段号|全片秒数|段内秒数|起点|交付文件|', '|---|---|---|---|---|'])
+    for entry in receipt['segments']:
+        n, start = entry['segment'], entry['source_start']
+        folder = f'segment-{n:03d}'
+        join = '开场' if n == 1 else ('同镜续拍' if start in receipt['continuous_joins'] else '切镜')
+        rows.append(f"|{n}|{sec(start)}—{sec(entry['source_end'])}|0—{sec(entry['local_end'])}|{join}|"
+                    f"[提示词]({folder}/prompt.md) · [上传]({folder}/uploads.md) · [配音]({folder}/audio.md)|")
     for local, entry in zip(plans, receipt['segments']):
         origin = entry['source_start']
         def clock(t):

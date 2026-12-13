@@ -41,6 +41,17 @@ class FrameTimingIntegrationTests(unittest.TestCase):
             self.assertAlmostEqual(frame['time'], frame['source_pts_time'] - data['timing']['origin_seconds'])
         return data
 
+    def test_long_source_defaults_keep_dense_start_and_real_tail(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / 'long.mkv'
+            self.encode(source, source='color=blue:s=96x32:d=155:r=4')
+            data = self.analyze(source, root / 'evidence')
+            self.assertGreater(len(data['frames']), 300)
+            self.assertEqual(data['frames'][1]['time'], .25)
+            self.assertEqual(data['frames'][-1]['time'], 154.75)
+            self.assertEqual(data['duration'], 155)
+
     def test_cfr_actual_and_requested_times_are_distinct(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

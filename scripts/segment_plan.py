@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from prompt_contract import check, render
+from prompt_contract import TAKE_LIMIT, check, render
 import segment_continuity as continuity_v2
 from segment_continuity import offset
 from revise_plan import loads
@@ -82,35 +82,43 @@ def validate_continuity(value, raw, cuts, base):
 
 def choose_cuts(duration, maximum, minimum, usable, blocked, interior):
     """Choose the fewest takes, then the fewest internal joins, then later cuts."""
-    paths = {duration: (0, 0, [])}
-    for start in reversed([0, *usable]):
+    # Keep one successor per boundary. Only examine the next take's time window.
+    points = [0, *usable, duration]
+    paths = {duration: (0, 0, None)}
+    for i in range(len(points) - 2, -1, -1):
+        start = points[i]
         best = None
-        for stop in [*usable, duration]:
+        for j in range(i + 1, len(points)):
+            stop = points[j]
             span = offset(stop, start)
             if span > maximum:
                 break
-            if stop <= start or span < minimum or stop not in paths:
+            if span < minimum or stop not in paths:
                 continue
-            count, joins, tail = paths[stop]
+            count, joins, _ = paths[stop]
             score = (count + 1, joins + int(stop in interior))
             if best is None or score <= best[:2]:
-                best = (*score, [stop, *tail])
+                best = (*score, stop)
         if best:
             paths[start] = best
     if 0 not in paths:
         raise ValueError(f'no generation-ready split within {minimum:g}–{maximum:g}s; '
                          f'need an evidence-backed handoff outside speech; '
                          f'available={usable}, speech-blocked cuts={blocked}')
-    return [0, *paths[0][2]]
+    selected = [0]
+    while selected[-1] != duration:
+        selected.append(paths[selected[-1]][2])
+    return selected
 
 
-def segment(raw, maximum, continuity=None, continuity_base=None, minimum=0):
+def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, minimum=0):
     """Return draft plans and a receipt. Semantic truth of cuts/states needs review."""
     plan = loads(raw)
     if not isinstance(plan, dict):
         raise ValueError('plan must be an object')
     if not number(maximum) or maximum <= 0:
         raise ValueError('max-duration must be a positive finite number')
+    maximum = min(maximum, TAKE_LIMIT)
     if not number(minimum) or not 0 <= minimum <= maximum:
         raise ValueError('min-duration must be between 0 and max-duration')
     try:
@@ -141,7 +149,7 @@ def segment(raw, maximum, continuity=None, continuity_base=None, minimum=0):
         if version == 2:
             continuity_v2.validate(continuity, plan, boundaries, inside, base, evidence)
     duration = plan['duration']
-    usable = [cut for cut in cuts if cut not in blocked and cut in boundaries]
+    usable = sorted(boundaries.keys() - set(blocked))
     selected = choose_cuts(duration, maximum, minimum, usable, blocked, inside)
     segments, mappings = [], []
     for index, (start, end) in enumerate(zip(selected, selected[1:]), 1):
@@ -199,7 +207,7 @@ def segment(raw, maximum, continuity=None, continuity_base=None, minimum=0):
     receipt = dict(schema_version=version, status='draft', semantic_review='unreviewed',
                    generation_quality='not_evaluated', automatic_upload=False,
                    structural_handoff_ready=True,
-                   source_plan_sha256=digest(raw), max_duration=maximum,
+                   source_plan_sha256=digest(raw), max_duration=maximum, source_duration=duration,
                    selected_cuts=selected[1:-1], speech_blocked_cuts=blocked,
                    segments=mappings, warnings=warnings,
                    scope='real-cut and handoff integrity; source cuts, identities and state semantics require review')
@@ -211,7 +219,7 @@ def segment(raw, maximum, continuity=None, continuity_base=None, minimum=0):
     return segments, receipt
 
 
-def write_segments(plan_file, output, maximum, continuity_file=None, minimum=0):
+def write_segments(plan_file, output, maximum=TAKE_LIMIT, continuity_file=None, minimum=0):
     plan_file, output = Path(plan_file), Path(output).absolute()
     raw = plan_file.read_bytes()
     continuity_raw = Path(continuity_file).read_bytes() if continuity_file else None
@@ -258,7 +266,7 @@ def write_segments(plan_file, output, maximum, continuity_file=None, minimum=0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan', type=Path, required=True)
-    parser.add_argument('--max-duration', type=float, required=True)
+    parser.add_argument('--max-duration', type=float, default=TAKE_LIMIT, help='Model limit in seconds, capped at 30')
     parser.add_argument('--min-duration', type=float, default=0)
     parser.add_argument('--continuity', type=Path)
     parser.add_argument('--output', type=Path, required=True)
@@ -267,7 +275,8 @@ def main():
         receipt = write_segments(args.plan, args.output, args.max_duration, args.continuity, args.min_duration)
         print(json.dumps(dict(output=str(args.output.resolve()), status=receipt['status'],
                               semantic_review=receipt['semantic_review'],
-                              segments=len(receipt['segments'])), ensure_ascii=False))
+                              duration=receipt['source_duration'], max_duration=receipt['max_duration'],
+                              segments=len(receipt['segments']), joins=len(receipt['selected_cuts'])), ensure_ascii=False))
     except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
         print(json.dumps({'error': str(exc)}, ensure_ascii=False))
         raise SystemExit(1)

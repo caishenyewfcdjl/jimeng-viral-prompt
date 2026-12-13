@@ -71,6 +71,73 @@ class LongForm(unittest.TestCase):
     def run_split(self, maximum=30, minimum=0):
         return segment_plan.segment(self.source(), maximum, self.data, self.root, minimum)
 
+    def test_any_length_full_delivery(self):
+        edge = self.data['boundaries'][0]
+        for total, maximum, minimum, expected in (
+                (30, 30, 5, [30]), (31, 30, 5, [26, 5]), (45, 15, 5, [15]*3),
+                (70, 90, 5, [30, 30, 10]), (700, 30, 5, [30]*23 + [10])):
+            with self.subTest(total=total):
+                stops = list(range(5, total, 5))
+                if total == 31:
+                    stops.append(26)
+                stops = sorted(stops)
+                shots, lines = [], []
+                for a, b in zip([0, *stops], [*stops, total]):
+                    sid = f's{a}'
+                    shots.append(dict(id=sid, start=a, end=b, visual='店员展示小盒。', camera='固定中景'))
+                    lines.append(dialogue(sid, a, a+.8, f'看{a}。', {sid: '画内'}, [(sid, a, a+.8)]))
+                self.plan.update(duration=total, shots=shots, lines=lines,
+                                 authoritative_copy=''.join(line['text'] for line in lines))
+                self.data['assets'] = self.data['assets'][:3]
+                self.data['on_screen'] = {s['id']: ['店员', '商品'] for s in shots}
+                self.data['boundaries'] = [dict(edge, time=t) for t in stops]
+                source, cont = self.root/'source.json', self.root/'continuity.json'
+                source.write_bytes(self.source())
+                cont.write_bytes(encode(self.data))
+                bundle = self.root / f'out-{total}'
+                report = segment_plan.write_segments(source, bundle, maximum, cont, minimum)
+                parts = report['segments']
+                self.assertEqual([x['local_end'] for x in parts], expected)
+                self.assertEqual([x['source_start'] for x in parts], [0, *report['selected_cuts']])
+                self.assertEqual([x['source_end'] for x in parts], [*report['selected_cuts'], total])
+                timeline = (bundle/'timeline.md').read_text(encoding='utf8')
+                copy = []
+                for n, part in enumerate(parts, 1):
+                    folder = bundle / f'segment-{n:03d}'
+                    for name in ('prompt.md', 'uploads.md', 'audio.md'):
+                        self.assertIn(f'{folder.name}/{name}', timeline)
+                        self.assertTrue((folder/name).is_file())
+                    local = json.loads((folder/'plan.json').read_bytes())
+                    self.assertEqual(local['shots'][0]['start'], 0)
+                    self.assertEqual(local['shots'][-1]['end'], expected[n-1])
+                    self.assertEqual([r['sha256'] for r in part['assets']],
+                                     [a['sha256'] for a in self.data['assets']])
+                    copy.append(local['authoritative_copy'])
+                self.assertEqual(''.join(copy), self.plan['authoritative_copy'])
+
+    def test_default_cap_and_blocked_cut(self):
+        raw = self.source()
+        self.assertEqual(segment_plan.segment(raw, continuity=self.data, continuity_base=self.root)[1]
+                         ['selected_cuts'], [30, 60])
+        with self.assertRaisesRegex(ValueError, 'segment_plan'):
+            model_export.adapt(self.plan, 'jimeng')
+        with self.assertRaisesRegex(ValueError, 'segment_plan'):
+            prompt_contract.render(self.plan)
+        # A sentence spans the tempting 30s cut. Only the 29s handoff is safe.
+        self.plan.update(duration=58, shots=[
+            dict(id=sid, start=a, end=b, visual='店员持盒。', camera='中景')
+            for sid, a, b in [('a', 0, 29), ('b', 29, 30), ('c', 30, 58)]])
+        line = dialogue('talk', 29.2, 31, '看这里。', {'b':'画内', 'c':'画内'},
+                        [('b', 29.2, 30), ('c', 30, 31)])
+        line['speech_by_shot'] = {'b':'看', 'c':'这里。'}
+        self.plan.update(lines=[line], authoritative_copy=line['text'])
+        self.data['on_screen'] = {sid: ['店员', '商品'] for sid in 'abc'}
+        self.data['boundaries'][1]['time'] = 29
+        local, report = self.run_split()
+        self.assertEqual(report['speech_blocked_cuts'], [30])
+        self.assertEqual(report['selected_cuts'], [29])
+        self.assertEqual(local[1]['authoritative_copy'], line['text'])
+
     def test_independent_uploads_and_local_clocks(self):
         self.root.joinpath('source.json').write_bytes(self.source())
         self.root.joinpath('cont.json').write_bytes(encode(self.data))
