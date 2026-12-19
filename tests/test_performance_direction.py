@@ -61,6 +61,64 @@ def encoded(plan):
     return json.dumps(plan, ensure_ascii=False).encode('utf-8')
 
 
+def dialogue():
+    plan = sample()
+    for line in plan['lines']:
+        line['audio_status'] = 'audio_verified'
+        for item in line['performance']:
+            item.update(volume='normal', motion='sync' if item.get('sync') else 'independent',
+                        basis='source_reviewed')
+    plan['shots'][0]['visual'] = '顾客双手停在桌面，师傅指向工具端部。'
+    plan['lines'][2]['performance'][0]['volume'] = 'soft'
+    plan['lines'][0]['performance'][0].update(motion='hold', action='手停在桌面。')
+    return plan
+
+
+class DialogueFidelityTest(unittest.TestCase):
+    def test_conversation_stays_voiced_without_extra_gestures(self):
+        plan = dialogue()
+        answer = plan['lines'][1]['performance'][1]
+        answer.update(motion='ongoing', action='继续按压。')
+        for text in (prompt_contract.render(plan), model_export.audio_text(plan),
+                     model_export.render_target(plan, 'kling')):
+            self.assertIn('正常交谈音量', text)
+            self.assertIn('保持现有姿态', text)
+            self.assertIn('动作按自身节奏继续', text)
+            self.assertNotIn('讲手时指手', text)
+        for key, value in [('voice', '说悄悄话'), ('emotion', '贴耳低语'), ('action', '抬手指向对方'),
+                           ('motion', 'sync'), ('volume', None)]:
+            bad = copy.deepcopy(plan)
+            bad['lines'][0]['performance'][0][key] = value
+            with self.assertRaises(ValueError):
+                prompt_contract.render(bad)
+
+    def test_volume_per_speaker_and_unverified_fallback(self):
+        plan = dialogue()
+        line = plan['lines'][0]
+        line['delivery'] = '压低声音说悄悄话。'
+        with self.assertRaisesRegex(ValueError, 'delivery conflicts'):
+            prompt_contract.render(plan)
+        item = line['performance'][0]
+        item.update(volume='whisper', voice='耳语，尾音上扬。')
+        text = prompt_contract.render(plan)
+        self.assertEqual(text.count('气声近讲'), 1)
+        self.assertIn('正常交谈音量', text)
+        line['audio_status'] = 'subtitle_only'
+        with self.assertRaisesRegex(ValueError, 'verify original audio'):
+            prompt_contract.render(plan)
+        item.update(volume='unknown', voice='句末上扬，不要耳语。')
+        line['delivery'] = '自然询问。'
+        self.assertIn('自然交谈音量', prompt_contract.render(plan))
+        self.assertTrue(any('verify voice' in w for w in prompt_contract.check(plan)[1]))
+
+    def test_no_duplicate_or_reversed_word_cues(self):
+        for words in [('明', '明'), ('白', '明'), ('明', '白')]:
+            plan = dialogue()
+            item = plan['lines'][-1]['performance'][0]
+            item['sync'] = [dict(time=9.2+i*.4, word=w, action='点头一次') for i,w in enumerate(words)]
+            self.assertEqual(bool(prompt_contract.check(plan)[0]), words != ('明', '白'))
+
+
 class PerformanceDirectionTest(unittest.TestCase):
     def test_linked_delivery_places_every_beat_with_its_actual_shot_and_says_each_line_once(self):
         plan = sample()
