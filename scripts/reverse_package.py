@@ -239,7 +239,10 @@ def check(data, base):
               or q['end'] > shot_map[q['shot_id']]['end']):
             errors.append('open question interval escapes shot')
     if not errors:
-        plan = build_plan(data)
+        try:
+            plan = build_plan(data)
+        except ValueError as exc:
+            return [str(exc)], warnings
         e, w = prompt_contract.check(plan)
         errors.extend(e)
         warnings.extend(w)
@@ -276,6 +279,7 @@ def build_plan(data, english=False):
     if assets:
         setup += '\n' + '\n'.join(assets)
     shots = []
+    evidence = {item['id']: item for item in data.get('evidence', [])}
     for shot in data['shots']:
         supported = [facts[f] for f in shot['fact_ids'] if facts[f]['status'] in ('observed', 'user_requested')]
         def timed(f):
@@ -315,6 +319,19 @@ def build_plan(data, english=False):
                         raise ValueError('performance_en cannot change beat timing, bindings or literal emphasis')
                 line['performance'] = copy.deepcopy(translated)
     plan = dict(duration=data['duration'], setup=setup, authoritative_copy=data['authoritative_copy'], shots=shots, lines=lines)
+    if 'director_contract' in data and not english:
+        plan['director_contract'] = data['director_contract']
+        for source, target in zip(data['shots'], shots):
+            target['anchors'] = copy.deepcopy(source.get('anchors'))
+            cams = [facts[k] for k in source['fact_ids'] if facts[k]['role'] == 'camera'
+                    and facts[k]['status'] in ('observed', 'user_requested')]
+            if len(cams) != 1 or (cams[0]['start'], cams[0]['end']) != (source['start'], source['end']):
+                raise ValueError('one full observed camera fact per framing beat required')
+            cam = cams[0]
+            frames = [evidence[k] for k in cam['evidence_ids'] if evidence[k]['channel'] == 'frame']
+            target['camera_proof'] = dict(basis=cam['status'], description=cam['text'], frames=[
+                dict(offset=round(f['start'] - source['start'], 9), sha256=f['sha256'])
+                for f in sorted(frames, key=lambda f: f['start'])])
     if 'performance_contract' in data:
         plan['performance_contract'] = data['performance_contract']
     return plan
@@ -430,6 +447,11 @@ def main():
     parser.add_argument('--english', action='store_true', help='Use explicitly supplied translations; preserve spoken words')
     args = parser.parse_args()
     try:
+        source = read_json(args.source)
+        if not isinstance(source, dict):
+            raise ValueError('root must be object')
+        if source.get('director_contract') != 1:
+            raise ValueError('新原片复刻须先核对景别和运镜，见 references/jimeng-prompt.md 及 director_contract: 1')
         result = compile_package(args.source, args.output, args.english)
         print(json.dumps(dict(status=result['status'], warnings=result['warnings']), ensure_ascii=False, indent=2))
     except (ValueError, TypeError, OSError, KeyError) as exc:

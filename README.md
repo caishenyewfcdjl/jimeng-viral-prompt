@@ -39,6 +39,8 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 
 `scripts/install_intake_task.ps1 -Config <source.local.json> -Python <python.exe>` 可安装当前用户登录期间每 30 分钟采集的任务。配置仅保存在各自本机，读取范围由授权指定。现有自动回传与学习版本功能继续使用其独立配置。文本一致性检查、人工视听复盘和实际成片效果分别验收。
 
+**原片景别和运镜须有画面证据。** [完整规则](SKILL.md)适用于豆包、GPT 及其他助手。只粘贴调用口令不会自动更新旧安装，请重新加载整个最新技能目录。新原片用 [director_contract: 1](references/jimeng-prompt.md) 对照起中落帧，保留真实构图、跟拍方向、停顿与末句。旧计划可回看，不计为本次实证验收。
+
 默认严格复刻：**爆款原文案只更换指定品牌名称，剧情、运镜、景别、时点、动作、表情神态不修改、不润色；疑似违规词不自动替换。生成画面严禁字幕、标题和其他叠加文案，仅保留实物包装原有标签。** 换品时先核对上传产品图的明确用途；若使用部位或出液结构不同，仅调整该部位与必要的朝向、接触、展示面，其他任何地方不改。真正受限的内容明确说明，不暗中改稿。
 
 多镜头使用逐镜状态和作用域检查，防止后段姿态、成品状态、工具或动作污染前段。文案和镜头台账可运行 `python scripts/check_fidelity.py <fidelity.json>` 校验。规则与格式见[严格复刻与镜头状态隔离](references/strict-replication.md)及[换品用途最小适配](references/product-substitution.md)。这能发现已记录的差异，不能保证生成模型零错误；还需对照原片和成片复核。

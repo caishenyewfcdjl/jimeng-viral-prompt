@@ -118,6 +118,8 @@ def local_plan(plan, continuity, start, end, version, boundaries, legacy_states=
                     [s for s in plan['shots'] if start <= s['start'] and s['end'] <= end])
     source_lines = [line for line in plan['lines'] if start <= line['start'] < end]
     local = {key: copy.deepcopy(plan[key]) for key in ('setup',)}
+    if 'director_contract' in plan:
+        local['director_contract'] = plan['director_contract']
     if 'performance_contract' in plan:
         local['performance_contract'] = plan['performance_contract']
     local.update(duration=offset(end, start), shots=copy.deepcopy(source_shots), lines=copy.deepcopy(source_lines),

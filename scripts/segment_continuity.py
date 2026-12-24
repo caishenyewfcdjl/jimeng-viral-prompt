@@ -53,9 +53,14 @@ def split_points(data, plan):
                 raise ValueError('parts must cover the entire shot without gaps')
             plain(part.get('camera'))
             plain(part.get('visual'))
+            if plan.get('director_contract') == 1:
+                if not isinstance(part.get('anchors'), list) or not part['anchors']:
+                    raise ValueError('each part needs ordered anchors')
             previous = part['end']
             if previous < shot['end']:
                 interior.add(previous)
+        if plan.get('director_contract') == 1 and [w for part in pieces for w in part['anchors']] != shot['anchors']:
+            raise ValueError('part anchors must reconstruct the reviewed action chain')
         if previous != shot['end']:
             raise ValueError('parts must end at the shot end')
     return interior
@@ -167,7 +172,21 @@ def local_shots(plan, data, start, end):
             parts = [p for p in data['parts'][source['id']] if a <= p['start'] and p['end'] <= b]
             if not parts or parts[0]['start'] != a or parts[-1]['end'] != b:
                 raise ValueError('cannot infer action inside a continuous shot')
+            if plan.get('director_contract') == 1:
+                # Use only source samples inside this take, never the whole-shot endpoints.
+                proof = shot['camera_proof']
+                if any(p['camera'] != proof['description'] for p in parts):
+                    raise ValueError('camera changes need separate observed framing beats')
+                proof['frames'] = [dict(f, offset=offset(f['offset'], offset(a, source['start'])))
+                                   for f in proof['frames']
+                                   if offset(a, source['start']) <= f['offset'] < offset(b, source['start'])]
+                shot['anchors'] = [word for part in parts for word in part['anchors']]
+                if any(not p['anchors'] for p in parts):
+                    raise ValueError('missing part action anchors')
             for key in ('visual', 'camera'):
+                if key == 'camera' and plan.get('director_contract') == 1:
+                    shot[key] = proof['description']
+                    continue
                 shot[key] = '同一镜头连续完成。' + ' '.join(
                     f"{sec(offset(p['start'], start))}—{sec(offset(p['end'], start))}秒 "
                     + rebase(p[key], p, start) for p in parts)

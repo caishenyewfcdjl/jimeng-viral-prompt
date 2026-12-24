@@ -173,6 +173,118 @@ def check_fragments(line, covered, shots, warnings):
     return []
 
 
+def camera_errors(shot):
+    """Bind framing AND motion to the same reviewed source interval."""
+    sid = shot['id']
+    proof = shot.get('camera_proof')
+    if not isinstance(proof, dict) or proof.get('basis') != 'observed':
+        return [f'{sid}: 景别和运镜缺少原片实证 camera_proof']
+    # The segmenter changes only local clock prefixes, never camera wording.
+    camera = re.sub(r'^\([\d.]+–[\d.]+s\) ', '', shot['camera'])
+    if proof.get('description') != camera:
+        return [f'{sid}: 景别或运镜与核对稿不一致']
+    duration = shot['end'] - shot['start']
+    frames = proof.get('frames')
+    if not isinstance(frames, list) or len(frames) < 3:
+        return [f'{sid}: 需要起、中、落帧核对景别与运镜']
+    previous = -1
+    for frame in frames:
+        t = frame.get('offset') if isinstance(frame, dict) else None
+        if (type(t) not in (float, int) or not previous < t < duration
+                or t < 0 or not isinstance(frame.get('sha256'), str)
+                or not re.fullmatch('[0-9a-f]{64}', frame['sha256'])):
+            return [f'{sid}: invalid source frame timing or hash']
+        previous = t
+    if len({f['sha256'] for f in frames}) < 2:
+        return [f'{sid}: 不得重复使用同一张图片证明运镜']
+    margin = min(.25, duration * .25)
+    if (frames[0]['offset'] > margin or duration - previous > margin + 1e-8
+            or not any(.25 <= f['offset']/duration <= .75 for f in frames)):
+        return [f'{sid}: 原片帧未覆盖起、中、落']
+    return []
+
+
+def check_direction(plan):
+    """Check the reviewed shot notes, never infer events from a product label."""
+    if 'director_contract' not in plan:
+        if any('camera_proof' in s for s in plan['shots']):
+            return ['camera_proof requires director_contract: 1']
+        return []
+    if type(plan['director_contract']) is not int or plan['director_contract'] != 1:
+        return ['director_contract must be integer 1']
+    errors = []
+    if plan.get('lines') and plan.get('performance_contract') != 1:
+        errors.append('director dialogue requires performance_contract: 1')
+    for section in ('拍摄', '场景', '声音'):
+        if not re.search('【' + section + '】' + r'\s*[^【\s]', plan['setup']):
+            errors.append('setup missing 【' + section + '】')
+    for shot in plan['shots']:
+        sid = shot['id']
+        errors.extend(camera_errors(shot))
+        for field, names in [('camera', ('景别', '机位', '构图', '取景边界', '主体占比', '运镜', '背景参照', '焦点', '衔接')),
+                             ('visual', ('首态', '过程', '末态'))]:
+            for name in names:
+                match = re.search(name + r'：([^；\n]+)', shot[field])
+                if (not match or match[1].strip(' 。') in ('', '同上', '待定', '略', '不变', '无', '未知', '待核')
+                        or re.search(r'(?:景别|机位|构图|取景边界|主体占比|运镜|背景参照|焦点|衔接|首态|过程|末态)：', match[1])):
+                    errors.append(f'{sid}: {name} missing')
+        anchors = shot.get('anchors')
+        if not isinstance(anchors, list) or not anchors:
+            errors.append(f'{sid}: ordered visual anchors missing')
+            continue
+        pos = 0
+        for anchor in anchors:
+            if not isinstance(anchor, str) or not anchor.strip():
+                errors.append(f'{sid}: empty visual anchor')
+                continue
+            hit = shot['visual'].find(anchor, pos)
+            if hit < 0:
+                errors.append(f'{sid}: missing or reordered visual anchor {anchor}')
+            else:
+                pos = hit + len(anchor)
+    for line in plan.get('lines', []):
+        if len(line['visibility']) > 1 and 'speech_by_shot' not in line:
+            errors.append(line['id'] + ': split speech_by_shot at each visible or offscreen change')
+        for beat in line.get('performance', []):
+            if line['visibility'][beat['shot_id']] == '画内' and beat.get('mouth') not in ('可见', '遮挡'):
+                errors.append(line['id'] + ': specify mouth 可见 or 遮挡')
+    return errors
+
+
+def directed_dialogue(plan, shot):
+    sid = shot['id']
+    parts = []
+    for line in plan['lines']:
+        if sid not in line['visibility']:
+            continue
+        mode = line['visibility'][sid]
+        words = line['speech_by_shot'][sid] if 'speech_by_shot' in line else line['text']
+        start = format_time(max(line['start'], shot['start']))
+        end = format_time(min(line['end'], shot['end']))
+        first = line['start'] >= shot['start']
+        verb = ('亲口说' if mode == '画内' else '画外说') if first else (
+            '画内接着说' if mode == '画内' else '同一人声画外继续')
+        parts.append(f"【{start}—{end}秒】{line['speaker']}{verb}“{words}”")
+        beats = [b for b in line['performance'] if b['shot_id'] == sid]
+        if first:
+            parts.append(line['delivery'])
+        for beat in beats:
+            when = (f"{format_time(beat['start'])}—{format_time(beat['end'])}秒，"
+                    if len(beats) > 1 else '')
+            notes = [beat.get(k) for k in ('meaning', 'emotion', 'voice', 'expression', 'focus', 'action')]
+            if beat.get('emphasis'):
+                notes.append('重读「' + '、'.join(beat['emphasis']) + '」')
+            if mode == '画内':
+                notes.append('本人对口型，唇颌随字音开合' if beat['mouth'] == '可见'
+                             else '保持遮挡，依字音表现下颌和面颊细动，不露嘴')
+            if beat.get('listener'):
+                notes.append('听者反应为' + beat['listener'])
+            parts.append(when + '，'.join(dict.fromkeys(n.rstrip('。，；') for n in notes if n)) + '。')
+            for point in beat.get('sync', []):
+                parts.append(f"{format_time(point['time'])}秒说到「{point['word']}」时，{point['action']}")
+    return '\n'.join(parts)
+
+
 def check(plan):
     errors, warnings = [], []
     duration = plan.get('duration')
@@ -239,6 +351,10 @@ def check(plan):
             warnings.append(f'{lid}: speech may be crowded; review pauses and source pace')
     if not errors:
         errors.extend(check_performance(plan))
+    if not errors:
+        errors.extend(check_direction(plan))
+        if 'director_contract' not in plan:
+            warnings.append('Legacy plan: framing and camera motion not evidence-checked; not verified for strict replication.')
     return errors, warnings
 
 
@@ -257,6 +373,19 @@ def render(plan):
 
 def _render_checked(plan):
     # Historical long prompts remain auditable, even though new takes are capped.
+    if plan.get('director_contract') == 1:
+        parts = [NO_TEXT, f"生成一条{format_time(plan['duration'])}秒的视频。", plan['setup'],
+                 '【逐秒镜头、动作、神情、语气与对白】连续跟拍内的时间标注仅标动作节拍。']
+        for shot in plan['shots']:
+            parts.append(f"【{format_time(shot['start'])}—{format_time(shot['end'])}秒】\n"
+                         + shot['camera'] + '\n' + shot['visual'])
+            speech = directed_dialogue(plan, shot)
+            if speech:
+                parts.append(speech)
+        if plan['lines']:
+            parts.append('【对白锁定】只说时间轴中指定的台词，每处一次。沿用各自声线、音量和说话距离，听者不跟读。')
+        parts.append(default_prohibitions())
+        return '\n\n'.join(parts) + '\n'
     parts = [NO_TEXT, plan['setup']]
     for shot in plan['shots']:
         parts.append(f"【{format_time(shot['start'])}—{format_time(shot['end'])}秒】\n{shot['visual']}\n{shot['camera']}")
