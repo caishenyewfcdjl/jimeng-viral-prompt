@@ -354,7 +354,7 @@ def check(plan):
     if not errors:
         errors.extend(check_direction(plan))
         if 'director_contract' not in plan:
-            warnings.append('旧格式未核验景别和运镜，不能作为原片严格复刻验收依据')
+            warnings.append('Legacy plan: framing and camera motion not evidence-checked; not verified for strict replication.')
     return errors, warnings
 
 
