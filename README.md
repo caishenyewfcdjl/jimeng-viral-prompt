@@ -1,8 +1,20 @@
 # 复刻爆款即梦提示词直出 · jimeng-viral-prompt
 
-面向 Codex 的通用视频反推 skill，适用于所有视频题材，不限某个产品或清洁场景。提供原片（商品替换任务再附产品图），得到带证据的逐镜细节分析和可直接复制的即梦提示词。也支持帧序列、分镜及用户指定的其他视频模型。
+**给 Codex 一条参考视频，拿到按秒写好、可直接复制到即梦的提示词。** 想换人、换产品或换台词，说明要改哪几处即可。换品时附上产品图，其余内容按原片还原。
 
-默认只在本地分析原视频，即梦只用产品图参考。不会自动提交生成；案例导出保存在本地。可选同步需由用户配置自己的GitHub/飞书目标并明确启用。
+[安装或更新](#一键安装复制给-codex) · [长视频怎么交付](#超过-30-秒自动分段) · [更新记录](CHANGELOG.md) · [下载正式版](https://github.com/caishenyewfcdjl/jimeng-viral-prompt/releases/latest)
+
+### 一条视频怎么拆
+
+1. **看画面，也听原声。** 逐镜写清谁在说、语气怎么变、动作落在哪个字上。比如人物敲桌两下，核对哪只手、哪根手指、两次落点和敲击声。对照前后帧，分清是镜头推近，还是人物向前探身。
+2. **对着原片再查一遍。** Agent 独立回看、复听，查漏句、串角色、漏动作和光影偏差。有疑点先放大局部、补看邻帧、回听短音频。只有仍会影响还原的关键问题，才带着时间点和可选答案问你。
+3. **按片长交付。** 短片直接复制提示词。超过 30 秒按动作和对白找接点，交付离线页面，逐段查看参考图、上传顺序和衔接动作。每段超过 4000 字时，先压缩末尾通用防错规则，优先保留画面细节和完整对白。
+
+**试一次**　把原片和产品图发给 Codex，再复制下面这句话。
+
+> 用复刻爆款即梦提示词直出，逐镜拆解原片，只换成我发的产品。保留原台词、景别、运镜、动作和语气。先对照原片复核，再给我能直接复制的提示词。即梦只用产品图参考。
+
+也支持帧序列、分镜和[其他模型的提示词格式](references/model-export.md)。默认在本地分析原片，不自动上传原片或提交付费生成。提示词复核通过后，生成的画面和声音仍需[对照成片检查](references/segment-review.md)。
 
 ## 一键安装（复制给 Codex）
 
@@ -25,19 +37,13 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 
 拿到成片后运行[逐段复核](references/segment-review.md)，定位可疑跳切、黑尾、接点截字和说话人口型，查看接缝两帧并连听两侧声音。素材和提示词校验减少错配，生成后仍需看画面和听原声。
 
-## v2 能力
+## 复刻能力与使用细节
 
 逐句提示词支持[台词与表演联动](references/performance-direction.md)：句意、情绪变化、语气重音、动作表情和注视对象按同一时段绑定，并放在对应镜头旁；跨镜续句、分段及多模型导出保留这些要求。检查器核对时间、镜号、覆盖和交付完整性；实际语气与表演仍需视听复核，不代表生成效果已经通过。
 
-2026-11-24 补齐上一轮能力核对中的四项工具缺口：[实际帧 PTS 取证](references/frame-timing.md)、[长片切点与状态交接](references/segment-handoff.md)、[六种输出格式](references/model-export.md)和[有上限的生成/评价/局部修订编排](references/bounded-iteration.md)。文案、角色和原镜头时点继续冻结；导出不调用模型，编排默认只预览。实际模型适配器和付费额度需按本次任务另行配置与授权；没有把编排工具上线说成后台 AI 已接通。
+按需使用[切镜与转录工具](references/open-source-upgrades.md)、[逐镜证据](references/evidence-direction.md)、[实际帧时码](references/frame-timing.md)和[画面运动分析](references/motion-probe.md)。基础拉片使用 FFmpeg，可选分析依赖用 `python -m pip install -r requirements-analysis.txt` 安装。
 
-2026-11-23 完成[用户指定七个同类项目的能力筛选](references/open-source-upgrades.md#2026-11-23-用户指定七项目专项核对)。新增[证据到逐镜提示词编译](references/evidence-direction.md)：首末态、动作时段、角色/道具 ID 与必保细节可追溯，推断不混入事实；产品图参考不会混进原片视频。可选英文视觉描述保留原语言台词；默认仍中文直出，不增加确认步骤。[局部修订](references/local-revision.md)只改声明字段，保留已有效版本。可选[运动证据](references/motion-probe.md)测图像平面变化，供核对运镜，不自动认定相机/主体运动或复刻成功。
-
-2026-11-23 接入[开源分析能力](references/open-source-upgrades.md)：可选 PySceneDetect 自适应切镜、关键时点补帧、已有 WhisperX/Whisper 转录导入，以及原片/成片按事件对齐的并排联系表。严格文案与换品范围继续保留；这些工具生成可核对证据，不自行判定成片成功。可选分析依赖单独安装 `python -m pip install -r requirements-analysis.txt`，未安装时保留原 FFmpeg 路径；无需模型调用。
-
-2026-11-22 增加[最终交付检查](references/prompt-contract.md)与[团队需求到成片关联](references/demand-to-result.md)。明确授权的新文案、换人和换场景按单句/单字段校验。已核对计划渲染出可复制提示词，并检查最终全文、说话人、跨镜画外音和台词密度。飞书需求可经 lark-cli 增量导入本地案例库，保存需求版本、差异、附件指纹及原片关联；历史实际提交版本缺失时保留待核实。
-
-`scripts/install_intake_task.ps1 -Config <source.local.json> -Python <python.exe>` 可安装当前用户登录期间每 30 分钟采集的任务。配置仅保存在各自本机，读取范围由授权指定。现有自动回传与学习版本功能继续使用其独立配置。文本一致性检查、人工视听复盘和实际成片效果分别验收。
+[局部修订](references/local-revision.md)保留历史版本。可使用[最终交付检查](references/prompt-contract.md)和[有预算上限的迭代工具](references/bounded-iteration.md)。模型调用默认只预览，实际执行需另行配置和授权。
 
 **交付前由 Agent 独立复看原片、复听原声。** [自动质检与纠偏](references/source-audit.md) 逐镜对照初稿和复核记录，修复漏写、擅自新增、说话人和时点等偏差。证据不足先在本地生成邻帧与短音频由 Agent 复查，只有关键问题仍无法确定才问用户。脚本校验证据与交付内容，画面和语义判断由使用技能的 Agent 负责。复核时如果漏掉镜头、台词、接触点或声音，Agent 需回查原片并记录原因。已审计划修订后只保存待复查稿，分段沿用已核对的场景、声线与运镜。
 
@@ -61,6 +67,8 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 具体覆盖与验证边界见 [能力清单](evals/capabilities.md)。
 
 ## 自动回传与学习
+
+[团队需求与成片关联](references/demand-to-result.md)支持用 lark-cli 增量导入已授权的飞书需求。`scripts/install_intake_task.ps1 -Config <source.local.json> -Python <python.exe>` 可安装当前用户登录期间每 30 分钟采集一次的任务，配置保存在本机。
 
 支持首次明确授权后自动回传：任务产生的提示词、反馈、修订与复盘由Agent写入专用目录，即时上传；Windows用户级任务每5分钟补发，或跨平台watch持续运行。包括持久队列、去重、退避重试、回执恢复、分目标状态和关闭开关。
 
