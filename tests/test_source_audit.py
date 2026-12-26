@@ -86,6 +86,112 @@ class AuditTest(unittest.TestCase):
         plan['setup'] += '请加字幕'
         with self.assertRaisesRegex(ValueError, 'plan changed'):
             qa.verify_plan(plan)
+        with self.assertRaisesRegex(ValueError, 'plan changed'):
+            pc.render(plan)
+
+    def test_missing_critical_observation_triggers_focus(self):
+        from unittest.mock import patch
+        lost = dict(self.draft['facts'][-1], id='lost', status='unknown', critical=True,
+                    text='末尾是否敲击')
+        self.draft['facts'].append(lost)
+        self.draft['shots'][0]['fact_ids'].append('lost')
+        with patch('audit_focus.prepare', side_effect=RuntimeError('focus requested')) as focus:
+            with self.assertRaisesRegex(RuntimeError, 'focus requested'):
+                self.run_check()
+            self.assertEqual(len(focus.call_args.args[1]), 1)
+        self.assertFalse(self.output.exists())
+
+    def test_unrelated_user_confirmation_cannot_clear_audio_gap(self):
+        line = self.review['reference']['lines'][0]
+        line['audio_status'] = 'asr_unverified'
+        key = 'lines/' + line['id']
+        issue = dict(shot_id='s1', start=line['start'], end=line['end'],
+                     question='核对原声说话人、台词及音量 ' + line['id'], next_evidence='回听原声', target=key)
+        self.review['resolutions'] = {qa.signature(issue): dict(status='confirmed', finding='已核实',
+            target=key, locked=qa.fields(self.review['reference'])[key], request_id='r', quote='展示锅外底')}
+        with self.assertRaisesRegex(ValueError, 'confirmation does not identify'):
+            self.run_check()
+
+    def test_continuity_is_bound_at_audit_time(self):
+        self.review['continuity'] = 'continuity.json'
+        data = dict(schema_version=2, stable_setup='竖屏工作台', voices={'儿子': '正常音量'})
+        (self.root/'continuity.json').write_text(json.dumps(data), encoding='utf8')
+        self.run_check()
+        raw = (self.output/'plan.json').read_bytes()
+        self.assertEqual(qa.loads(raw)['source_audit']['continuity_sha256'], qa.continuity_signature(data))
+        data['voices']['儿子'] = '耳语'
+        with self.assertRaisesRegex(ValueError, 'verify continuity'):
+            segment_plan.segment(raw, 30, data, self.root)
+
+    def test_revision_is_not_deliverable_without_recheck(self):
+        from test_revise_plan import module, change, envelope
+        self.run_check()
+        base = self.output / 'plan.json'
+        raw = base.read_bytes()
+        old = qa.loads(raw)['shots'][0]['visual']
+        patch = self.root / 'patch.json'
+        patch.write_text(json.dumps(envelope(raw, [change(before=old, after=old.replace('左窗', '右窗'))])))
+        revision = self.root / 'revised'
+        module.write_revision(base, patch, revision)
+        self.assertFalse((revision / 'prompt.md').exists())
+        with self.assertRaisesRegex(ValueError, 'renewed'):
+            pc.render(qa.read(revision / 'plan.json'))
+
+    def test_only_matching_media_can_support_contact(self):
+        other = self.root / 'other.wav'
+        other.write_bytes(b'unrelated')
+        ev = self.review['reference']['evidence'][-1]
+        ev.update(path=other.name, sha256=qa.fingerprint(other))
+        with self.assertRaisesRegex(ValueError, 'unmatched source audio'):
+            self.run_check()
+
+    def test_contact_cannot_silently_disappear_from_second_pass(self):
+        data = self.review['reference']
+        data['facts'].pop()
+        data['shots'][0]['fact_ids'].remove('tap')
+        data['shots'][0]['details'].update(contact_count=0, contacts=[])
+        with self.assertRaisesRegex(ValueError, 'missing events'):
+            self.run_check()
+        self.review['rechecks'] = {'shots/s1': '邻帧显示未接触', 'facts/tap': '回听确认是画外关门声'}
+        self.run_check()
+
+    def test_asset_and_performance_caption_leaks(self):
+        d = self.review['reference']
+        d['assets'][0]['description'] += '；底部添加中文字幕'
+        with self.assertRaisesRegex(ValueError, 'subtitle'):
+            self.run_check()
+        d['assets'] = deepcopy(self.draft['assets'])
+        d['lines'][0]['performance'][0]['action'] += '，叠加红字台词'
+        with self.assertRaisesRegex(ValueError, 'subtitle'):
+            self.run_check()
+        self.assertIsNone(pc.direction_conflict(dict(setup='禁止添加字幕', lines=[dict(text='请配上字幕')])))
+
+    def test_agent_cannot_answer_impact_question_with_setup(self):
+        q = dict(shot_id='s1', start=1.9, end=2.1, question='几次敲击？',
+                 next_evidence='复听', target='facts/tap')
+        self.draft['open_questions'] = [q]
+        reply = dict(status='agent', target='setup', finding='不知', locked=self.draft['setup'])
+        self.review['resolutions'] = {qa.signature(q): reply}
+        with self.assertRaisesRegex(ValueError, 'wrong resolution target'):
+            self.run_check()
+        reply.update(target='facts/tap', locked=qa.fields(self.draft)['facts/tap'], finding='回听仅一声')
+        self.run_check()
+
+    def test_user_directed_performance_cannot_be_overwritten(self):
+        self.draft['lines'][0]['performance'][0]['basis'] = 'user_direction'
+        with self.assertRaisesRegex(ValueError, 'user-directed'):
+            self.run_check()
+
+    def test_unrelated_quote_does_not_authorize_change(self):
+        self.review['edits'] = [dict(target='facts/begin', field='text', before='首态：手提包',
+                                after='首态：给陌生人展示电池', request_id='r', quote='展示锅外底')]
+        with self.assertRaisesRegex(ValueError, 'unrelated'):
+            self.run_check()
+        self.review['edits'] = []
+        self.review['resolutions'] = {'bogus': dict(status='confirmed', request_id='r', quote='展示锅外底',
+                                                   target='facts/absent', locked=None)}
+        with self.assertRaisesRegex(ValueError, 'confirmed content'):
+            self.run_check()
 
     def test_authorized_override_is_scoped_and_bound(self):
         self.review['edits'] = [dict(target='facts/begin', field='text', before='首态：手提包',

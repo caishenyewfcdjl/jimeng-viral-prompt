@@ -41,8 +41,8 @@ def fields(data):
     """Stable keys across added/removed observations. Exclude non-emitted guesses."""
     rows = {'setup': data['setup']}
     for kind, columns in (
-        ('shots', 'start end anchors details'),
-        ('facts', 'shot_id role start end text'),
+        ('shots', 'start end anchors details fact_ids'),
+        ('facts', 'shot_id role start end text status'),
         ('assets', 'slot kind role description evidence_id'),
         ('lines', 'speaker text start end visibility delivery speech_by_shot performance'),
     ):
@@ -70,7 +70,7 @@ def changes(before, after):
             if left != right:
                 kind = {'start': 'timing', 'end': 'timing', 'details': 'contact_or_entry',
                         'speaker': 'speaker', 'visibility': 'lip_sync', 'performance': 'performance',
-                        'delivery': 'tone', 'anchors': 'action_order'}.get(name, 'content')
+                        'delivery': 'tone', 'anchors': 'action_order', 'fact_ids': 'action_order'}.get(name, 'content')
                 diff.append(dict(target=key, field=name, kind=kind, before=left, after=right))
     return diff
 
@@ -82,6 +82,38 @@ def quote(base, evidence, row):
     words = row.get('quote')
     require(fingerprint(path) == ev['sha256'] and isinstance(words, str) and words.strip()
             and words in path.read_text(encoding='utf-8-sig'), 'unverified user instruction')
+
+
+def quoted_change(before, after, words):
+    """A real request file alone does not authorize an unrelated substitution."""
+    if isinstance(after, list) and isinstance(before, list):
+        return all(x in before or x in words for x in after) and any(x in words for x in after)
+    if not isinstance(after, str) or not isinstance(before, str):
+        return False
+    # Ignore a retained field label or context around the requested replacement.
+    start = 0
+    while start < min(len(before), len(after)) and before[start] == after[start]:
+        start += 1
+    end = 0
+    while (end < min(len(before), len(after)) - start
+           and before[-1-end] == after[-1-end]):
+        end += 1
+    delta = after[start:len(after)-end].strip()
+    return bool(delta and delta in words) or (not delta and before[start:len(before)-end] in words)
+
+
+def confirm_target(result, current, evidence, base):
+    quote(base, evidence, result)
+    key, words = result['target'], result['quote'].strip()
+    require(key in current and current[key] == result['locked'], 'confirmed content changed')
+    item = current[key]
+    if isinstance(item, dict):
+        parts = [item.get(k) for k in ('text', 'speaker', 'delivery', 'description')]
+        parts += item.get('anchors', [])
+    else:
+        parts = [item]
+    require(any(isinstance(p, str) and p.strip() and (words in p or p in words) for p in parts),
+            'confirmation does not identify affected content')
 
 
 def apply_edits(reference, edits, base):
@@ -105,6 +137,8 @@ def apply_edits(reference, edits, base):
             item = next((i for i in data[group] if i['id'] == name), {})
         require(field in item and item[field] == edit['before'] and edit['after'] != edit['before'],
                 'stale edit ' + target)
+        require(quoted_change(item[field], edit['after'], edit['quote']),
+                'unrelated user instruction for ' + target)
         item[field] = edit['after']
     if any(t.startswith('lines/') and f == 'text' for t, f in locked):
         data['authoritative_copy'] = ''.join(line['text'] for line in data['lines'])
@@ -118,6 +152,12 @@ def resolve(source, report, review, issues, data, base, video, output):
     answers = review.get('resolutions', {})
     current = fields(data)
     for q in issues:
+        require(isinstance(q, dict) and isinstance(q.get('question'), str) and q['question'].strip()
+                and isinstance(q.get('next_evidence'), str) and q['next_evidence'].strip()
+                and type(q.get('critical', True)) is bool
+                and any(s['id'] == q['shot_id'] and s['start'] <= q['start'] <= q['end']
+                        and q['start'] <= s['end'] and q['end'] <= source['duration']
+                        for s in [*source['shots'], *data['shots']]), 'bad focus time or shot')
         qid = signature(q)
         result = answers.get(qid, {})
         if not result:
@@ -151,12 +191,29 @@ def resolve(source, report, review, issues, data, base, video, output):
                             sheet=str(folder / row['sheet']),
                             audio=str(folder / row['audio']) if row.get('audio') else None))
         elif status == 'minor':
-            require(q.get('critical', True) is False, 'cannot skip critical uncertainty')
+            key = q.get('target', '')
+            fact = next((f for f in data['facts'] + source['facts'] if key == 'facts/' + f['id']), {})
+            require(q.get('critical', True) is False and not key.startswith(('lines/', 'shots/', 'assets/'))
+                    and fact.get('role') not in ('action', 'camera', 'sound', 'initial', 'ending')
+                    and fact.get('id') not in source.get('required_anchors', []),
+                    'cannot skip critical uncertainty')
         elif status in ('agent', 'confirmed'):
             if status == 'confirmed':
-                quote(base, evidence, result)
-            require(result['target'] in current and result['locked'] == current[result['target']],
+                confirm_target(result, current, evidence, base)
+            target = result['target']
+            require(not q.get('target') or q['target'] == target, 'wrong resolution target')
+            require(target in current and result['locked'] == current[target],
                     'resolution drift: update the affected observation')
+            item = current[target]
+            group = target.split('/')[0]
+            if group in ('shots', 'facts', 'lines'):
+                require(item['start'] <= q['end'] and q['start'] <= item['end']
+                        and (group != 'facts' or item['shot_id'] == q['shot_id'])
+                        and (group != 'shots' or target == 'shots/' + q['shot_id'])
+                        and (group != 'lines' or q['shot_id'] in item['visibility']),
+                        'resolution outside affected shot or time')
+            else:
+                require(q.get('target') == target, 'bind global question to its target')
         else:
             raise ValueError('agent_review: unhandled resolution')
         report['decisions'][qid] = result
@@ -207,7 +264,20 @@ def verify_media(manifest_path, review, data):
         require(doc['status'] == 'evidence_ready' and doc['source_sha256'] == review['source_sha256'],
                 'different source in extra frames')
         frames.update((f['sha256'], round(f['time'], 5)) for f in doc['frames'])
+    # A full file can be cited at a shot-local interval. Uploaded references
+    # are not source observations unless also used to support a fact.
+    used = {eid for fact in data['facts'] if fact['status'] == 'observed'
+            for eid in fact.get('evidence_ids', [])}
+    uploads = {asset['evidence_id'] for asset in data.get('assets', [])}
     for ev in data['evidence']:
+        if ev['id'] in uploads - used:
+            continue
+        if ev['channel'] == 'audio':
+            require(manifest.get('audio_file') and ev['sha256'] == manifest['audio_sha256'],
+                    'unmatched source audio ' + ev['id'] + ': cite manifest audio with source interval')
+        if ev['channel'] == 'clip':
+            require(ev['sha256'] == manifest['source_sha256'],
+                    'unmatched source clip ' + ev['id'] + ': cite original with source interval')
         if ev['channel'] == 'frame':
             require((ev['sha256'], round(ev['start'], 5)) in frames, 'unmatched frame ' + ev['id'])
     return video
@@ -234,12 +304,15 @@ def preflight(source, audit_file, output, check):
     for line in reference['lines']:
         if line.get('audio_status') != 'audio_verified':
             gaps.append(dict(shot_id=next(iter(line['visibility'])), start=line['start'], end=line['end'],
-                             question='核对原声说话人、台词及音量 ' + line['id'], next_evidence='回听原声'))
-    for f in reference['facts']:
+                             question='核对原声说话人、台词及音量 ' + line['id'], next_evidence='回听原声',
+                             target='lines/' + line['id']))
+    reviewed_ids = {f['id'] for f in reference['facts']}
+    missing = [f for f in draft['facts'] if f['id'] not in reviewed_ids]
+    for f in [*reference['facts'], *missing]:
         if f['status'] in ('inferred', 'unknown'):
             gaps.append(dict(shot_id=f['shot_id'], start=f['start'], end=f['end'],
                              question=f['text'], next_evidence='复查未证实事实 ' + f['id'],
-                             critical=f.get('critical', True)))
+                             critical=f.get('critical', True), target='facts/' + f['id']))
     issues = list({signature(q): q for q in gaps}.values())
     if resolve(draft, report, review, issues, data, base, video, output):
         return None, report
@@ -250,17 +323,24 @@ def preflight(source, audit_file, output, check):
                         and decision['status'] == 'confirmed' for decision in report['decisions'].values()),
                     'recheck the line and mark audio_verified only after listening')
     for key, resolution in review.get('resolutions', {}).items():
-        if resolution['status'] == 'confirmed':
-            quote(base, {e['id']: e for e in data['evidence']}, resolution)
-            require(fields(data).get(resolution['target']) == resolution['locked'],
-                    'confirmed content changed')
+        if resolution['status'] == 'confirmed' and key not in report['decisions']:
+            confirm_target(resolution, fields(data), {e['id']: e for e in data['evidence']}, base)
 
     require(all(key in report['decisions'] or result['status'] == 'confirmed'
                 for key, result in review.get('resolutions', {}).items()),
             'remove stale Agent decisions when the source issue is resolved')
     # Optional details may be omitted, but never replace an unknown event with a guess.
-    if any(f['status'] == 'unknown' and f.get('critical', True) for f in data['facts']):
+    if any(f['status'] in ('unknown', 'inferred') and f.get('critical', True) for f in data['facts']):
         raise ValueError('agent_review: resolve critical unknown facts in the reviewed record')
+    require(set(draft.get('required_anchors', [])) <= set(data.get('required_anchors', [])),
+            'lost required anchors')
+    for line in draft.get('lines', []):
+        locked = [b for b in line.get('performance', []) if b.get('basis') == 'user_direction']
+        if locked:
+            actual = next((l for l in data['lines'] if l['id'] == line['id']), {})
+            require(line['speaker'] == actual.get('speaker') and
+                    locked == [b for b in actual.get('performance', []) if b.get('basis') == 'user_direction'],
+                    'changed user-directed performance ' + line['id'])
     require([a['id'] for a in data.get('assets', [])] == [a['id'] for a in draft.get('assets', [])],
             'reference uploads changed')
     for asset, old in zip(data.get('assets', []), draft.get('assets', [])):
@@ -288,20 +368,29 @@ def preflight(source, audit_file, output, check):
         if f['status'] == 'user_requested':
             key = 'facts/' + f['id']
             require(before[key] == after.get(key), 'changed approved fact ' + key)
+    # A second pass may legitimately refute a sound or a cut. Require an
+    # explicit, scoped explanation before erasing an earlier observation.
+    dropped = {k for k in before.keys() - after.keys()
+               if k.startswith(('shots/', 'lines/')) or before[k].get('role') == 'sound'}
+    for shot in draft['shots']:
+        key = 'shots/' + shot['id']
+        old = shot.get('details', {}).get('contacts', [])
+        new = after.get(key, {}).get('details', {}).get('contacts', [])
+        if len(new) < len(old) or sum(bool(c.get('sound')) for c in new) < sum(bool(c.get('sound')) for c in old):
+            dropped.add(key)
+    rechecks = review.get('rechecks', {})
+    require(all(isinstance(rechecks.get(k), str) and rechecks[k].strip() for k in dropped),
+            'recheck missing events against original ' + ', '.join(sorted(dropped)))
+    report['rechecks'] = {k: rechecks[k] for k in sorted(dropped)}
     errors, warnings = check(data, base)
     require(not errors, '\n'.join(errors))
     report.update(corrections=changes(before, after), warnings=warnings,
                   reviewed_shots=len(data['shots']), reviewed_lines=len(data['lines']),
                   authorized_edits=review.get('edits', []))
-    # Keep review notes out of the clipboard. Reject explicit instructions to add captions.
-    directions = [data['setup']] + [f['text'] for f in data['facts']
-                  if f['status'] in ('observed', 'user_requested')]
-    directions += [line['delivery'] for line in data['lines']]
-    for instruction in directions:
-        for piece in re.split(r'[。；，、\n]', instruction):
-            if re.search(r'(?:自动生成|配上|添加|叠加|显示|配中)[^。]{0,6}字幕', piece) and not re.search(
-                    r'不|禁|无需|避免|去掉|取消', piece):
-                raise ValueError('agent_review: conflicting subtitle instruction')
+    if review.get('continuity'):
+        continuity = read(base / review['continuity'])
+        require(not pc.direction_conflict(continuity), 'conflicting subtitle instruction in continuity')
+        report['continuity_sha256'] = continuity_signature(continuity)
     return data, report
 
 
@@ -310,8 +399,18 @@ def start_review(source, output):
     output.mkdir(parents=True, exist_ok=False)
     write(output / 'audit-template.json', dict(draft_sha256=fingerprint(source),
           manifest='', source_sha256='', visual_review='', audio_review='', reference={},
-          edits=[], resolutions={}))
+          edits=[], resolutions={}, rechecks={}, continuity=''))
     return dict(status='agent_review', warnings=['Agent 请独立回看原片并复听，完成 references/source-audit.md，用户无需填表。'])
+
+
+def continuity_signature(data):
+    # Base hash is attached after compilation. An actual continuation frame
+    # may replace the proposed anchor after the preceding take is rendered.
+    stable = deepcopy(data)
+    stable.pop('base_sha256', None)
+    for edge in stable.get('boundaries', []):
+        edge.pop('anchor', None)
+    return signature(stable)
 
 
 def seal(plan):
@@ -320,8 +419,9 @@ def seal(plan):
 
 def verify_plan(plan):
     if 'source_audit' in plan:
-        require(isinstance(plan['source_audit'], dict) and
-                plan['source_audit'].get('plan_sha256') == seal(plan), 'plan changed, repeat source comparison')
+        require(isinstance(plan['source_audit'], dict) and not plan['source_audit'].get('pending'),
+                'revision requires renewed source comparison')
+        require(plan['source_audit'].get('plan_sha256') == seal(plan), 'plan changed, repeat source comparison')
 
 
 def final_check(plan, prompt):

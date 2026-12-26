@@ -172,6 +172,9 @@ def local_shots(plan, data, start, end):
             parts = [p for p in data['parts'][source['id']] if a <= p['start'] and p['end'] <= b]
             if not parts or parts[0]['start'] != a or parts[-1]['end'] != b:
                 raise ValueError('cannot infer action inside a continuous shot')
+            if ('source_audit' in plan and plan.get('director_contract') != 1
+                    and any(p['camera'] != source['camera'] for p in parts)):
+                raise ValueError('camera changes need separate observed framing beats')
             if plan.get('director_contract') == 1:
                 # Use only source samples inside this take, never the whole-shot endpoints.
                 proof = shot['camera_proof']

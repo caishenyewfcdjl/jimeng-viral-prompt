@@ -162,6 +162,10 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
     plan = loads(raw)
     if not isinstance(plan, dict):
         raise ValueError('plan must be an object')
+    source_audit.verify_plan(plan)
+    if 'source_audit' in plan and continuity is not None:
+        if plan['source_audit'].get('continuity_sha256') != source_audit.continuity_signature(continuity):
+            raise ValueError('agent_review: verify continuity against original before splitting')
     if not number(maximum) or maximum <= 0:
         raise ValueError('max-duration must be a positive finite number')
     maximum = min(maximum, TAKE_LIMIT)

@@ -503,6 +503,8 @@ def compile_package(source, output, english=False, audit=None):
             for lang, plan in plans.items():
                 plan['source_audit'] = dict(source_sha256=report['source_sha256'],
                     review_sha256=report['review_sha256'], plan_sha256=source_audit.seal(plan))
+                if 'continuity_sha256' in report:
+                    plan['source_audit']['continuity_sha256'] = report['continuity_sha256']
             report.update(status='checked' if status == 'draft' else status, prompts={})
         if source_plans:
             write('source-plan.json', json.dumps(source_plans['zh'], ensure_ascii=False, indent=2) + '\n')

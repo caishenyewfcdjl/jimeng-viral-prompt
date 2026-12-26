@@ -126,7 +126,7 @@ def revise(raw, patch):
     if restored != plan:
         raise ValueError('undeclared change detected')
     if 'source_audit' in result:
-        result.pop('source_audit')
+        result['source_audit']['pending'] = True
         warnings.append('Source comparison invalidated by revision. Repeat independent review before delivery.')
     receipt = dict(schema_version=1, base_sha256=digest(raw), changes=audit,
                    semantic_review='unreviewed', authorization_verified=False,
@@ -141,12 +141,14 @@ def write_revision(base, patch_file, output):
     raw, patch_raw = base.read_bytes(), patch_file.read_bytes()
     plan, receipt = revise(raw, loads(patch_raw))
     plan_raw = (json.dumps(plan, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode('utf-8')
-    prompt_raw = render(plan).encode('utf-8')
+    prompt_raw = None if 'source_audit' in plan else render(plan).encode('utf-8')
     receipt.update(patch_sha256=digest(patch_raw), plan_sha256=digest(plan_raw),
-                   prompt_sha256=digest(prompt_raw))
-    outputs = {'plan.json': plan_raw, 'prompt.md': prompt_raw,
+                   prompt_sha256=digest(prompt_raw) if prompt_raw is not None else None)
+    outputs = {'plan.json': plan_raw,
                'revision.json': (json.dumps(receipt, ensure_ascii=False, indent=2,
                                              allow_nan=False) + '\n').encode('utf-8')}
+    if prompt_raw is not None:
+        outputs['prompt.md'] = prompt_raw
     # Exclusive directory creation leaves old revisions untouched, even if empty.
     output.mkdir(exist_ok=False)
     try:

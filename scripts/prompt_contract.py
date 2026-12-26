@@ -356,6 +356,10 @@ def check(plan):
         errors.extend(check_direction(plan))
         if 'director_contract' not in plan:
             warnings.append('Legacy plan: framing and camera motion not evidence-checked; not verified for strict replication.')
+    if not errors:
+        conflict = direction_conflict(plan)
+        if conflict:
+            errors.append(conflict)
     return errors, warnings
 
 
@@ -413,6 +417,9 @@ def fit_fifteen(plan):
         raise ValueError('\n'.join(errors))
     if any('crowded' in w for w in warnings):
         return None
+    if 'source_audit' in plan:
+        from source_audit import verify_plan, seal
+        verify_plan(plan)
     local = copy.deepcopy(plan)
     def clock(t):
         return round(t * 15 / source, 6)
@@ -441,10 +448,39 @@ def fit_fifteen(plan):
     errors, warnings = check(local)
     if errors or any('crowded' in w for w in warnings):
         return None
+    if 'source_audit' in plan:
+        local['source_audit']['plan_sha256'] = seal(local)
     return local
 
 
+def direction_conflict(plan):
+    """Check staged directions, never the words being spoken or emphasis quotes."""
+    def directions(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, list):
+            for item in value:
+                yield from directions(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key not in ('text', 'text_en', 'word', 'emphasis', 'authoritative_copy', 'source_audit'):
+                    yield from directions(item)
+    positive = re.compile(r'(?:配上?|添加|加上?|叠加|打出|显示|附上|生成|插入|带上|开启|保留|翻译成)'
+                          r'[^。；，、\n]{0,9}字幕|(?:打出|叠加|显示)[^。；，、\n]{0,6}(?:台词|对白|口播文案)|字幕(?:放在|居中|位于|显示|开启|跟随|同步|置于|颜色|为黄色)'
+                          r'|(?:add|display|show|include|generate|burn in)\s+(?:\w+\s+){0,3}(?:captions|subtitles)\b', re.I)
+    negative = re.compile(r'禁止|严禁|不要|不用|不许|不得|不可|无需|避免|去掉|取消|不再|不$|do not |never ', re.I)
+    for instruction in directions(plan):
+        for piece in re.split(r'[。；，、\n]|但是|但要|同时|然后', instruction):
+            for match in positive.finditer(piece):
+                if not negative.search(piece[:match.start()]):
+                    return 'conflicting subtitle instruction'
+    return None
+
+
 def render(plan):
+    if 'source_audit' in plan:
+        from source_audit import verify_plan
+        verify_plan(plan)
     errors, _ = check(plan)
     if errors:
         raise ValueError('\n'.join(errors))
