@@ -361,8 +361,23 @@ class LongForm(unittest.TestCase):
 
     def test_audited_continuation_can_bind_the_serialized_previous_plan(self):
         self.long_take()
-        self.plan['source_audit'] = dict(plan_sha256=segment_plan.source_audit.seal(self.plan))
+        qa = segment_plan.source_audit
+        self.plan['source_audit'] = dict(plan_sha256=qa.seal(self.plan),
+                                         continuity_sha256=qa.continuity_signature(self.data))
         self.check_review_binding()
+
+    def test_reviewed_continuity_cannot_replace_camera_or_voice(self):
+        self.long_take()
+        qa = segment_plan.source_audit
+        self.plan['source_audit'] = dict(plan_sha256=qa.seal(self.plan),
+                                         continuity_sha256=qa.continuity_signature(self.data))
+        self.data['stable_setup'] = '横屏固定，室外公园，全程耳语'
+        with self.assertRaisesRegex(ValueError, 'verify continuity'):
+            self.run_split()
+        self.data['parts']['x'][0]['camera'] = '逆向拉远'
+        self.plan['source_audit']['continuity_sha256'] = qa.continuity_signature(self.data)
+        with self.assertRaisesRegex(ValueError, 'camera changes'):
+            self.run_split()
 
     def test_only_matching_clean_review_can_supply_a_continuation_frame(self):
         self.long_take()

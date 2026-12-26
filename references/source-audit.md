@@ -31,11 +31,14 @@ python scripts/reverse_package.py observations.json --audit audit.json --output 
 python scripts/prompt_contract.py check pass2/plan.json pass2/prompt.md
 ```
 
-- 未提供复核时生成 pass1/audit-template.json，状态 agent_review。Agent 将模板填到本地 audit.json，自己继续执行。所有证据路径以 observations.json 所在目录为基准。manifest 填分析清单路径，source_sha256 填原片哈希。补帧清单 extra_frames 相对主清单所在目录。仅完成独立看片后填 visual_review 为 independent_source，实际复听后填 audio_review 为 listened，无音轨填 no_audio。所有 frame 使用清单内的真实时间和哈希。
+- 未提供复核时生成 pass1/audit-template.json，状态 agent_review。Agent 将模板填到本地 audit.json，自己继续执行。所有证据路径以 observations.json 所在目录为基准。manifest 填分析清单路径，source_sha256 填原片哈希。补帧清单 extra_frames 相对主清单所在目录。仅完成独立看片后填 visual_review 为 independent_source，实际复听后填 audio_review 为 listened，无音轨填 no_audio。所有 frame 使用清单内的真实时间和哈希。支持原片事实的 clip 和 audio 分别引用原片文件和清单中的完整音轨文件，start、end 只填本镜取证范围，按原片时间计，回听时考虑音轨偏移。独立上传的音色参考不能充当现场声证据。
 - reference 是第二次回看后确认的完整 observations 对象，沿用第一遍的结构和证据索引。先独立列出内容再对齐事实 ID，不能以直接复制、重复生成或勾选代替复看。重新核对所有台词与表演、首末态、镜头和 details。初稿为未确认原声转录才可在初稿标 copy_origin 为 source_transcript 并在复核文件写 transcript_recheck 记录复听根据，以修复漏字或末句。用户锁定稿保持逐字不变。
-- edits 用于有原话证据的精确替换。每项填 target、field、before、after、request_id、quote。target 为 setup 或 facts/ID、lines/ID、shots/ID、assets/ID。仅允许相应的 setup、事实 text、台词 text/speaker/delivery、镜头 anchors、素材 description。request_id 引用 reference.evidence 中 request 文件，quote 逐字取用户原话。逐项验证权限和影响范围，不得用一条换品请求放行其他改动。保留原有 user_requested 锁定项。
-- 两次记录中的 open_questions 均会触发补查。每项写 shot_id、start、end、question、next_evidence，尽量缩小到单个事件。影响动作、人物、台词、产品、节奏或声画关系的疑点默认关键。纯装饰、无法辨识但不影响拍法的内容可标 critical 为 false，写可见范围，省去猜测。
+- edits 用于有原话证据的精确替换。每项填 target、field、before、after、request_id、quote。target 为 setup 或 facts/ID、lines/ID、shots/ID、assets/ID。仅允许相应的 setup、事实 text、台词 text/speaker/delivery、镜头 anchors、素材 description。request_id 引用 reference.evidence 中 request 文件，quote 逐字取用户原话。逐项验证权限和影响范围，不得用一条换品请求放行其他改动。保留原有 user_requested 锁定项和 user_direction 表演。替换值使用用户原话，勿将换品授权套用到无关条目。
+- 初稿中有镜头、台词、声音或手部接触，复核稿却减少时，先排查漏写。确属误记才在 rechecks 以 shots/ID、lines/ID、facts/ID 为键逐项写回看依据。删除同期声又减少触点时，同时写声音和镜头两项。确有动作就补回复核稿。
+- 两次记录中的 open_questions 均会触发补查。每项写 shot_id、start、end、question、next_evidence、target，target 指向受影响的单项，跨镜台词可按整句取证。尽量缩小到单个事件。影响动作、人物、台词、产品、节奏或声画关系的疑点默认关键。纯装饰、无法辨识但不影响拍法的内容可标 critical 为 false，写可见范围，省去猜测。
 - agent_recheck 只发内部任务。读输出 audit.json 的 pending 和 focused，查看 focus 中对应邻帧、原尺寸帧与短音频，必要时拉长窗口或局部放大，继续核对相邻镜头、产品图、已确认要求。每批最多 24 项。音轨缺失时先找可用原声，不能伪造静音。依赖、路径、时码、字数和格式报错由 Agent 自修。
 - 对已解决的 open_questions，在 resolutions 以 pending.id 为键，写 status 为 agent、finding 为复核依据、target 为对应记录、locked 为该记录复核后的完整值（见 source_audit.fields）。次要不确定项用 minor 和 finding。自动发现的未核实原声或推断项应在复核后更新实际证据与状态，不能凭空改标。已处理的原问题留在原始记录，避免失去关联。
-- 只有关键歧义在复看、复听、上下文排除后仍无法解决，才写 status 为 ask、finding 为已做的检查及冲突、focus 为前次取证目录、options 为至少两个可理解的选项。程序验证原片、初稿、邻帧和音频指纹，仍有可自行处理项时不向用户出题。ask_user 才可集中展示最少必要问题，附时间、画面或音频、候选解释、影响，允许自由回答。用户回复后改为 confirmed，附 finding、target、locked、request_id 和 quote，同步修正复核记录，重跑。未答复不可代选。
+- 只有关键歧义在复看、复听、上下文排除后仍无法解决，才写 status 为 ask、finding 为已做的检查及冲突、focus 为前次取证目录、options 为至少两个可理解的选项。程序验证原片、初稿、邻帧和音频指纹，仍有可自行处理项时不向用户出题。ask_user 才可集中展示最少必要问题，附时间、画面或音频、候选解释、影响，允许自由回答。用户回复后改为 confirmed，附 finding、target、locked、request_id 和 quote，引用可在目标内容中直接对应的原话，同步修正复核记录，重跑。若用户只答选项序号，保留完整问答与选项原文作为证据。未答复不可代选。
+- 使用分段接续文件时，先把它作为复核范围，逐镜对照 stable_setup、人物、声线、镜内动作、运镜、素材和交接状态。在 audit.json 的 continuity 填文件路径。先执行带 --audit 的编译，再将输出 plan.json 的 SHA-256 写入接续文件 base_sha256 后分段。这一步不会循环改变指纹。已生成的真实接续帧可按原有验证流程补入 boundaries[].anchor。其他接续设定改变时，Agent 复核后重新编译。
+- revise_plan.py 对已审计划仅输出待复核的 plan.json 与 revision.json。将修改同步至受影响的复核记录，重新运行带 --audit 的编译，禁止删除审核字段绕过复查。
 - checked 代表原片复核记录与交付文本已对照，生成包仍是 draft，不代替用户审批和实际成片验收。needs_segmentation 时转 [分段交接](segment-handoff.md)，逐段复核所有交界与单图补拍。若已确认后改动，复核受影响内容和相邻镜头再重新编译。audit.json、原片、原声和用户回复只留本地，不加到即梦正文或分享包。
