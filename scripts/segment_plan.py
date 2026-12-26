@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from prompt_contract import TAKE_LIMIT, check, render
+from prompt_contract import TAKE_LIMIT, check, render, fit_fifteen, units, PromptOverflow
 import segment_continuity as continuity_v2
 import segment_delivery
 from segment_continuity import offset
@@ -81,7 +81,7 @@ def validate_continuity(value, raw, cuts, base):
     return entities, result
 
 
-def choose_cuts(duration, maximum, minimum, usable, blocked, interior):
+def choose_cuts(duration, maximum, minimum, usable, blocked, interior, fits=None):
     """Choose the fewest takes, then the fewest internal joins, then later cuts."""
     # Keep one successor per boundary. Only examine the next take's time window.
     points = [0, *usable, duration]
@@ -95,6 +95,8 @@ def choose_cuts(duration, maximum, minimum, usable, blocked, interior):
             if span > maximum:
                 break
             if span < minimum or stop not in paths:
+                continue
+            if fits and not fits(start, stop):
                 continue
             count, joins, _ = paths[stop]
             score = (count + 1, joins + int(stop in interior))
@@ -135,6 +137,12 @@ def local_plan(plan, continuity, start, end, version, boundaries, legacy_states=
             state_parts.append('本段末帧采用以下人物与物品状态；仅约束末帧。\n' + '\n'.join(
                 f'{entity}。{state}' for entity, state in boundaries[end]['outgoing'].items()))
         local['setup'] += '\n\n' + '\n\n'.join(state_parts)
+    # v2 already rebases embedded source timestamps in local_shots.
+    if version == 1 and start:
+        for shot in local['shots']:
+            for key in ('visual', 'camera'):
+                if continuity_v2.STAMP.search(shot[key]):
+                    shot[key] = continuity_v2.rebase(shot[key], shot, start)
     for item in local['shots'] + local['lines']:
         item['start'] = offset(item['start'], start)
         item['end'] = offset(item['end'], start)
@@ -187,11 +195,48 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
             continuity_v2.validate(continuity, plan, boundaries, inside, base, evidence)
     duration = plan['duration']
     usable = sorted(boundaries.keys() - set(blocked))
-    selected = choose_cuts(duration, maximum, minimum, usable, blocked, inside)
+    fitted = fit_fifteen(plan) if maximum == 15 and 15 < duration <= 17.1 else None
+
+    def candidate(a, b):
+        take = local_plan(plan, continuity, a, b, version, boundaries, legacy_states=version == 1
+                          and (a != 0 or b != duration))
+        if version == 2:
+            entry = dict(source_start=a, source_end=b, incoming=copy.deepcopy(boundaries.get(a)),
+                         outgoing=boundaries.get(b), warnings=[])
+            # For sizing only. The selected join still requires a verified frame below.
+            incoming = entry['incoming']
+            if incoming and incoming.get('anchor', {}).get('kind') == 'review':
+                incoming['anchor'] = {'kind': 'image'}
+            continuity_v2.configure(take, continuity, entry)
+        return take
+
+    def within_budget(a, b):
+        try:
+            render(candidate(a, b))
+        except PromptOverflow:
+            return False
+        return True
+
+    if fitted and usable:
+        try:
+            render(fitted)
+        except PromptOverflow:
+            fitted = None
+    if fitted:
+        selected = [0, duration]
+    else:
+        selected = choose_cuts(duration, maximum, minimum, usable, blocked, inside)
+        if usable and any(not within_budget(a, b) for a, b in zip(selected, selected[1:])):
+            warnings.append('4000 character limit: reselected reviewed boundaries')
+            selected = choose_cuts(duration, maximum, minimum, usable, blocked, inside, within_budget)
     segments, mappings = [], []
     for index, (start, end) in enumerate(zip(selected, selected[1:]), 1):
         local = local_plan(plan, continuity, start, end, version, boundaries,
                            legacy_states=version == 1 and len(selected) > 2)
+        if fitted:
+            local = fit_fifteen(local)
+            if local is None:
+                raise ValueError('cannot safely retime this take')
         # Visibility references stay on original shot IDs; no sentence is duplicated.
         local_errors, local_warnings = check(local)
         if local_errors:
@@ -221,6 +266,9 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
                    selected_cuts=selected[1:-1], speech_blocked_cuts=blocked,
                    segments=mappings, warnings=warnings,
                    scope='real-cut and handoff integrity; source cuts, identities and state semantics require review')
+    if fitted:
+        receipt['timing_scale'] = 15 / duration
+        receipt['warnings'].append(f'Retimed {duration}s to 15s. Recheck all speech, hand contacts and sound cues.')
     if version == 2:
         receipt.update(min_duration=minimum, continuous_joins=[t for t in selected if t in inside],
                        scope='local timing, media bindings and speech integrity; compare each rendered take')
@@ -254,7 +302,8 @@ def write_segments(plan_file, output, maximum=TAKE_LIMIT, continuity_file=None, 
                 prompt_raw = render(local).encode('utf-8')
                 (directory / 'plan.json').write_bytes(plan_raw)
                 (directory / 'prompt.md').write_bytes(prompt_raw)
-                receipt['segments'][i-1].update(plan_sha256=digest(plan_raw), prompt_sha256=digest(prompt_raw))
+                receipt['segments'][i-1].update(plan_sha256=digest(plan_raw), prompt_sha256=digest(prompt_raw),
+                                                prompt_units=units(prompt_raw.decode('utf-8')))
                 if receipt['schema_version'] == 2:
                     entry = receipt['segments'][i-1]
                     files = continuity_v2.handoff_files(local, entry)

@@ -106,10 +106,29 @@ def make_sheet(folder, indexes, extracted, name):
     return name
 
 
-def edge_audio(source, folder, origin, cut):
+def contact_windows(plan, times):
+    # The same structured stamps travel through splitting and retiming.
+    windows = []
+    for shot in plan['shots']:
+        for stamp in re.finditer(r'\(([\d.]+)–\1s\) (接触瞬间，无额外拟音|接触与现场声同步)', shot['visual']):
+            t = float(stamp[1])
+            idx = min(range(len(times)), key=lambda i: abs(times[i] - t))
+            windows.append(dict(time=t, cue=stamp[2], shot=shot['id'],
+                                indexes=list(range(max(0, idx-2), min(len(times), idx+3)))))
+    return windows
+
+
+def edge_audio(source, folder, origin, cut, contacts=()):
     """Two short listening samples aligned to the first video frame and chosen cut."""
     clips = {}
-    for name, a, b in (('head', 0, min(2, cut)), ('tail', max(0, cut-2), cut)):
+    samples = [('head', 0, min(2, cut)), ('tail', max(0, cut-2), cut)]
+    for i, contact in enumerate(contacts, 1):
+        t = contact['time']
+        if t < cut:
+            key = f'contact-{i:03d}'
+            samples.append((key, max(0, t-.25), min(cut, t+.25)))
+            contact['sound_file'] = key + '.wav'
+    for name, a, b in samples:
         dest = folder / (name + '.wav')
         # Keep original relative silence, even when the stream starts later than the picture.
         filt = (f'atrim=start={origin+a:.9f}:end={origin+b:.9f},asetpts=PTS-({origin+a:.9f})/TB,'
@@ -162,6 +181,11 @@ def markdown(report):
         lines.append('视频缺少音轨，需另核配音。')
     if report.get('edge_audio'):
         lines.append('[听开头](head.wav) · [听接点前](tail.wav)')
+    if report.get('contact_windows'):
+        lines.append('按顺序核对手指落点、离开、次数、声音起点与余响。短音频可能重叠，不要重复计数。')
+        for row in report['contact_windows']:
+            audio = f"[听原声]({row['sound_file']})" if 'sound_file' in row else '无可用音频片段'
+            lines.append(f"- {row['time']} 秒 {row['cue']} [核对前后帧]({row['sheet']}) {audio}")
     if report.get('seam'):
         seam = report['seam']
         lines.append('左图为前段接点前的有效帧，右图为本段首帧。核对人物、手势、包装和光线。'
@@ -224,7 +248,8 @@ def review(video, plan_file, output, join_at=None, scene_threshold=.18, cut_tole
         after = bisect_left(times, moment)
         index = min((max(1, after - 1), min(len(times) - 1, after)), key=lambda n: abs(times[n] - moment))
         pairs.append(dict(time=times[index], indexes=[index - 1, index]))
-    selected = sorted({i for row in windows + pairs for i in row['indexes']})
+    contacts = contact_windows(plan, times)
+    selected = sorted({i for row in windows + pairs + contacts for i in row['indexes']})
     if previous_review and 0 not in selected:
         selected.insert(0, 0)
     if len(selected) > 600:
@@ -235,13 +260,13 @@ def review(video, plan_file, output, join_at=None, scene_threshold=.18, cut_tole
                   audio_present=any(s['codec_type'] == 'audio' for s in metadata['streams']),
                   black_ranges=ranges, handoff=handoff, candidate_cuts=cuts, detector=detector,
                   cut_tolerance=cut_tolerance, unexpected_cuts=extra, missing_cuts=missing,
-                  cut_pairs=pairs, lip_windows=windows)
+                  cut_pairs=pairs, lip_windows=windows, contact_windows=contacts)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         folder = Path(temp) / 'review'
         (folder / 'frames').mkdir(parents=True)
         if report['audio_present'] and handoff['cut_at'] > 0:
-            report['edge_audio'] = edge_audio(source, folder, timing['origin_seconds'], handoff['cut_at'])
+            report['edge_audio'] = edge_audio(source, folder, timing['origin_seconds'], handoff['cut_at'], contacts)
         if before >= 0:
             image = folder / 'handoff.png'
             run(['ffmpeg', '-v', 'error', '-copyts', '-i', str(source), '-map', '0:v:0', '-an',
@@ -252,7 +277,7 @@ def review(video, plan_file, output, join_at=None, scene_threshold=.18, cut_tole
             extracted = {frame['source_frame_index']: frame for frame in report['frames']}
             if previous_review:
                 report['seam'] = compare_seam(previous_review, folder, report, extracted[0])
-            for kind, rows in [('cut', pairs), ('speech', windows)]:
+            for kind, rows in [('cut', pairs), ('speech', windows), ('contact', contacts)]:
                 for i, row in enumerate(rows, 1):
                     if row['indexes']:
                         row['sheet'] = make_sheet(folder, row['indexes'], extracted, f'{kind}-{i:03d}.jpg')

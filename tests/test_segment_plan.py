@@ -45,6 +45,23 @@ class SegmentTest(unittest.TestCase):
                                      incoming={'mother': '位于近景或画外，仍持瓶。', 'son': '原位置或画外。', 'bottle': '母亲手持，盖好。'},
                                      evidence=evidence) for t in (4, 8)])
 
+    def test_budget_reselects_only_checked_handoffs(self):
+        source = sample()
+        for shot in source['shots']:
+            shot['visual'] += '细节' * 675
+        data = raw(source)
+        parts, report = module.segment(data, 30, self.continuity(data), self.root)
+        self.assertEqual(report['selected_cuts'], [8])
+        self.assertTrue(all(len(module.render(part)) <= 4000 for part in parts))
+        self.assertEqual(''.join(p['authoritative_copy'] for p in parts), source['authoritative_copy'])
+
+    def test_shift_contact_cue_and_sound_with_their_shot(self):
+        source = sample()
+        source['shots'][2]['visual'] += '(9.2–9.2s) 接触与现场声同步 (9.2–9.3s) 短促敲击'
+        data = raw(source)
+        parts, _ = module.segment(data, 8, self.continuity(data), self.root)
+        self.assertIn('(1.2–1.2s) 接触与现场声同步 (1.2–1.3s) 短促敲击', module.render(parts[1]))
+
     def test_exact_local_mapping_and_dialogue_once(self):
         source = sample()
         plan_raw = raw(source)

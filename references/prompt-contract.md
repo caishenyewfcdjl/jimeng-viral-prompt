@@ -19,6 +19,8 @@ python scripts/prompt_contract.py render plan.json prompt-v001.md
 python scripts/prompt_contract.py check plan.json prompt-v001.md
 ```
 
+即梦每条以 4000 个 UTF-16 单元为限，包含换行、空格和标点。超限时 fit_prompt 依次缩减或删除末尾模板，正文与开头三句不变。正文仍超限时保留计划，按已审核边界重分段，不硬截断。check 按相同预算复算，任意手改仍会报错。
+
 render 独占创建文件，保留旧版，自动从 `assets/default-prohibitions.txt` 附加默认禁止项；资源丢失或为空时停止，不静默漏项。check 比较交付全文，能发现交付阶段串角色、漏句、多句、重复、镜头和画外音变化，以及默认禁止项被删改。直接交付生成的提示词全文；验收结论、未核实事项等说明放在正文之外。估算语速拥挤只警示复核，不自动删字、加速或延长镜头。
 
 当前 render/check 使用当前默认模板。模板升级后，旧提示词仍作为不可覆盖的历史提交证据保留；不能用当前模板差异冒充旧片的生成错误或事后修改旧提交。需要本轮采用新版默认项时另存新版本；模板检查只证明约束已进入交付，不证明模型执行成功。

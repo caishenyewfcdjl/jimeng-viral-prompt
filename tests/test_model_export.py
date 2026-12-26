@@ -40,6 +40,7 @@ class ModelExportTest(unittest.TestCase):
                 converted, warnings, handoff=module.adapt(original, target)
                 prompt=module.render_target(converted, target, handoff)
                 self.assertEqual(converted, original)
+                self.assertTrue(prompt.startswith('严禁出现任何字幕。' * 3 + '对白仅通过声音呈现，保留产品实物包装原有印刷。'))
                 self.assertIn('除皱', prompt)
                 for shot in original['shots']:
                     self.assertIn(shot['visual'], prompt)
@@ -133,7 +134,7 @@ class ModelExportTest(unittest.TestCase):
             self.assertIn('保留产品实物包装', (root/'out/prompt.md').read_text(encoding='utf-8'))
             negative=(root/'out/negative.md').read_text(encoding='utf-8')
             self.assertNotIn('包装',negative)
-            self.assertIn('叠加',negative)
+            self.assertEqual(negative.strip(), '字幕、标题、贴纸、角标、水印、悬浮文字。')
 
     def test_cli_and_duplicate_json_fail_before_output(self):
         with tempfile.TemporaryDirectory() as temp:
