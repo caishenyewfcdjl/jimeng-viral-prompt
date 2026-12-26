@@ -125,6 +125,9 @@ def revise(raw, patch):
         target[key] = copy.deepcopy(before)
     if restored != plan:
         raise ValueError('undeclared change detected')
+    if 'source_audit' in result:
+        result.pop('source_audit')
+        warnings.append('Source comparison invalidated by revision. Repeat independent review before delivery.')
     receipt = dict(schema_version=1, base_sha256=digest(raw), changes=audit,
                    semantic_review='unreviewed', authorization_verified=False,
                    generation_quality='not_evaluated', automatic_upload=False,

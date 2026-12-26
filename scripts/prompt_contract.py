@@ -489,6 +489,12 @@ def _render_checked(plan):
 
 def check_delivery(plan, prompt):
     errors, warnings = check(plan)
+    if 'source_audit' in plan:
+        from source_audit import verify_plan
+        try:
+            verify_plan(plan)
+        except (ValueError, KeyError, TypeError) as exc:
+            errors.append(str(exc))
     if not errors:
         expected = _render_checked(plan)
         if plan['duration'] <= TAKE_LIMIT:

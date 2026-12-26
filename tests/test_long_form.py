@@ -359,8 +359,16 @@ class LongForm(unittest.TestCase):
         self.assertIn('第4格', plans[1]['setup'])
         self.assertNotIn('第1', plans[1]['setup'])
 
+    def test_audited_continuation_can_bind_the_serialized_previous_plan(self):
+        self.long_take()
+        self.plan['source_audit'] = dict(plan_sha256=segment_plan.source_audit.seal(self.plan))
+        self.check_review_binding()
+
     def test_only_matching_clean_review_can_supply_a_continuation_frame(self):
         self.long_take()
+        self.check_review_binding()
+
+    def check_review_binding(self):
         previous = self.run_split()[0][0]
         report = dict(plan_sha256=segment_plan.digest(model_export.json_bytes(previous)),
                       handoff=dict(crossing_lines=[], requested=30, cut_at=30,
