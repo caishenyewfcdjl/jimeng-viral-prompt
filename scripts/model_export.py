@@ -66,6 +66,8 @@ def adapt(plan, target, profile=None, assets=None, reference_mode='product_image
         raise ValueError('unknown target')
     if not isinstance(plan, dict):
         raise ValueError('plan must be an object')
+    from source_audit import verify_plan, seal
+    verify_plan(plan)
     errors, warnings = prompt_contract.check(plan)
     if errors:
         raise ValueError('\n'.join(errors))
@@ -156,6 +158,8 @@ def adapt(plan, target, profile=None, assets=None, reference_mode='product_image
         warnings.append('declared model unavailable; do not submit this package')
     if sound_handoff:
         warnings.append('model declared without native audio; literal dialogue is handed off separately')
+    if 'source_audit' in converted:
+        converted['source_audit']['plan_sha256'] = seal(converted)
     return converted, warnings, sound_handoff
 
 

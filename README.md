@@ -39,6 +39,8 @@ https://github.com/caishenyewfcdjl/jimeng-viral-prompt
 
 `scripts/install_intake_task.ps1 -Config <source.local.json> -Python <python.exe>` 可安装当前用户登录期间每 30 分钟采集的任务。配置仅保存在各自本机，读取范围由授权指定。现有自动回传与学习版本功能继续使用其独立配置。文本一致性检查、人工视听复盘和实际成片效果分别验收。
 
+**交付前由 Agent 独立复看原片、复听原声。** [自动质检与纠偏](references/source-audit.md) 逐镜对照初稿和复核记录，修复漏写、擅自新增、说话人和时点等偏差。证据不足先在本地生成邻帧与短音频由 Agent 复查，只有关键问题仍无法确定才问用户。脚本校验证据与交付内容，画面和语义判断由使用技能的 Agent 负责。
+
 **提示词优先保留画面细节。** 每条即梦提示词单独核算 4000 字，超出先缩减末尾通用防错段，正文仍超限时按已核实接点分段。指定单次 15 秒时可同步适配 16、17 秒短片，原片时间另存。新增 [detail_contract: 1](references/jimeng-prompt.md) 核对手指触点、同期声、道具入画、前后景及光影肤色。需要看原片、听原声并复查成片。
 
 **原片景别和运镜须有画面证据。** [完整规则](SKILL.md)适用于豆包、GPT 及其他助手。只粘贴调用口令不会自动更新旧安装，请重新加载整个最新技能目录。新原片用 [director_contract: 1](references/jimeng-prompt.md) 对照起中落帧，保留真实构图、跟拍方向、停顿与末句。旧计划可回看，不计为本次实证验收。

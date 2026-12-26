@@ -1,6 +1,6 @@
 # 从证据编译逐镜提示词
 
-用于复杂复刻、多人对白、连续表演、换品适配和反复修订。新原片复刻先按[景别与运镜证据规范](jimeng-prompt.md)准备 director_contract: 1 与 detail_contract: 1，逐拍绑定原片起中落帧，旧 plan.json 可作历史复核；不要强迫用户填写结构文件。Agent 建立下列台账后直接交付提示词，证据包留本地。
+用于复杂复刻、多人对白、连续表演、换品适配和反复修订。新原片复刻先按[景别与运镜证据规范](jimeng-prompt.md)准备 director_contract: 1 与 detail_contract: 1，逐拍绑定原片起中落帧，旧 plan.json 可作历史复核；不要强迫用户填写结构文件。Agent 建立台账并按[独立质检](source-audit.md)复核后交付提示词，证据包留本地。
 
 ## 事实先于文案
 
@@ -40,7 +40,7 @@
 只用产品图时，所有 assets 必须是 image + product；内部取证视频和帧不会自动变为 `@视频1` 或人物参考图。中文/英文写法的素材引用均须在资产表中存在。实物包装引用与首帧绑定是不同用途，海报不自动作为视频首帧或场景布局。
 
 ```sh
-python scripts/reverse_package.py 任务目录/observations.json --output 任务目录/direction-v001
+python scripts/reverse_package.py 任务目录/observations.json --audit 任务目录/audit.json --output 任务目录/direction-v001
 python scripts/prompt_contract.py check 任务目录/direction-v001/plan.json 任务目录/direction-v001/prompt.md
 ```
 

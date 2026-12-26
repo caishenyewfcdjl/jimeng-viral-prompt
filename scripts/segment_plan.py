@@ -11,6 +11,7 @@ import tempfile
 from prompt_contract import TAKE_LIMIT, check, render, fit_fifteen, units, PromptOverflow
 import segment_continuity as continuity_v2
 import segment_delivery
+import source_audit
 from segment_continuity import offset
 from revise_plan import loads
 
@@ -257,6 +258,9 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
                 edge['review'] = edge['anchor']
                 edge['anchor'] = continuity_v2.reviewed_frame(edge['review'], base, segments[-2], evidence)
             continuity_v2.configure(local, continuity, mappings[-1])
+        if 'source_audit' in plan:
+            # The next take may bind a review of these exact serialized bytes.
+            local['source_audit'] = dict(plan['source_audit'], plan_sha256=source_audit.seal(local))
     if [line['id'] for local in segments for line in local['lines']] != [line['id'] for line in plan['lines']]:
         raise ValueError('speech mapping lost, repeated or reordered a source line')
     receipt = dict(schema_version=version, status='draft', semantic_review='unreviewed',
@@ -274,6 +278,7 @@ def segment(raw, maximum=TAKE_LIMIT, continuity=None, continuity_base=None, mini
                        scope='local timing, media bindings and speech integrity; compare each rendered take')
     elif len(segments) > 1:
         receipt['warnings'].append('Review preserved setup for whole-video timing or shot-count wording before generation.')
+    source_audit.verify_split(plan, segments, receipt)
     return segments, receipt
 
 

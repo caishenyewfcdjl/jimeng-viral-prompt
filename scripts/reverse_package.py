@@ -13,6 +13,7 @@ import shutil
 import tempfile
 
 import prompt_contract
+import source_audit
 from revise_plan import loads
 
 
@@ -416,14 +417,21 @@ def build_plan(data, english=False):
     return plan
 
 
-def compile_package(source, output, english=False):
+def compile_package(source, output, english=False, audit=None):
     source, output = Path(source).resolve(), Path(output).resolve()
     data = read_json(source)
+    report = None
+    if output.exists():
+        raise ValueError('output already exists')
+    if audit is None and data.get('detail_contract') == 1 and data.get('delivery', 'direct') == 'direct':
+        return source_audit.start_review(source, output)
+    if audit is not None:
+        data, report = source_audit.preflight(source, audit, output, check)
+        if data is None:
+            return report
     errors, warnings = check(data, source.parent)
     if errors:
         raise ValueError('\n'.join(errors))
-    if output.exists():
-        raise ValueError('output already exists')
     plans = {'zh': build_plan(data)}
     if english:
         try:
@@ -491,6 +499,11 @@ def compile_package(source, output, english=False):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value, encoding='utf-8', newline='\n')
             files[name] = digest(path)
+        if report:
+            for lang, plan in plans.items():
+                plan['source_audit'] = dict(source_sha256=report['source_sha256'],
+                    review_sha256=report['review_sha256'], plan_sha256=source_audit.seal(plan))
+            report.update(status='checked' if status == 'draft' else status, prompts={})
         if source_plans:
             write('source-plan.json', json.dumps(source_plans['zh'], ensure_ascii=False, indent=2) + '\n')
         write('plan.json', json.dumps(plans['zh'], ensure_ascii=False, indent=2) + '\n')
@@ -501,6 +514,12 @@ def compile_package(source, output, english=False):
                 write('plan-en.json', json.dumps(plans['en'], ensure_ascii=False, indent=2) + '\n')
                 if not long_form:
                     write('prompt-en.md', prompt_contract.render(plans['en']))
+        if report:
+            for lang, filename in [('zh', 'prompt.md'), ('en', 'prompt-en.md')]:
+                if filename in files:
+                    report['prompts'][lang] = source_audit.final_check(
+                        plans[lang], (temporary / filename).read_text(encoding='utf-8'))
+            write('audit.json', json.dumps(report, ensure_ascii=False, indent=2) + '\n')
         timeline = ['# Timeline', '', 'Evidence-linked index; not a visual approval or VIDEO.md standard certification.', '']
         facts = {f['id']: f for f in data['facts']}
         bindings = {}
@@ -532,7 +551,7 @@ def compile_package(source, output, english=False):
         receipt = dict(schema_version=1, status=status,
                        source_sha256=digest(source), files=files, facts=bindings,
                        evidence={e['id']: dict(sha256=e['sha256'], channel=e['channel']) for e in data['evidence']},
-                       semantic_review='pending', translation_review='pending' if english else 'not_requested',
+                       semantic_review='agent_source_reviewed' if report else 'pending', translation_review='pending' if english else 'not_requested',
                        warnings=warnings, generation_called=False, uploaded=False)
         (temporary / 'manifest.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n',
                                                 encoding='utf-8', newline='\n')
@@ -551,6 +570,7 @@ def main():
     parser.add_argument('source', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--english', action='store_true', help='Use explicitly supplied translations; preserve spoken words')
+    parser.add_argument('--audit', type=Path, help='Independent source comparison by the Agent')
     args = parser.parse_args()
     try:
         source = read_json(args.source)
@@ -560,9 +580,9 @@ def main():
             raise ValueError('缺少光影、空间、手部与同期声核对，见 references/jimeng-prompt.md detail_contract: 1')
         if source.get('director_contract') != 1:
             raise ValueError('新原片复刻须先核对景别和运镜，见 references/jimeng-prompt.md 及 director_contract: 1')
-        result = compile_package(args.source, args.output, args.english)
+        result = compile_package(args.source, args.output, args.english, args.audit)
         print(json.dumps(dict(status=result['status'], warnings=result['warnings']), ensure_ascii=False, indent=2))
-    except (ValueError, TypeError, OSError, KeyError) as exc:
+    except (ValueError, TypeError, OSError, KeyError, RuntimeError) as exc:
         parser.exit(1, str(exc) + '\n')
 
 
