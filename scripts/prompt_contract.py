@@ -3,6 +3,7 @@
 This checks delivery integrity. The plan still needs visual/audio review.
 """
 import argparse
+import copy
 import difflib
 import json
 import math
@@ -19,7 +20,7 @@ def require_single_take(plan):
         raise ValueError(f"全片 {plan['duration']} 秒超过 {TAKE_LIMIT} 秒，请用 segment_plan.py 和交接证据逐段导出。")
 
 
-NO_TEXT = '严禁出现字幕及任何画面叠加文案。对白仅通过声音呈现，保留产品实物包装原有印刷。'
+NO_TEXT = '严禁出现任何字幕。严禁出现任何字幕。严禁出现任何字幕。对白仅通过声音呈现，保留产品实物包装原有印刷。'
 DEFAULT_PROHIBITIONS_PATH = Path(__file__).resolve().parents[1] / 'assets' / 'default-prohibitions.txt'
 PERFORMANCE_FIELDS = ('meaning', 'emotion', 'voice', 'action', 'focus')
 PERFORMANCE_BASES = ('source_reviewed', 'user_direction', 'text_reconstruction')
@@ -273,7 +274,7 @@ def directed_dialogue(plan, shot):
                     if len(beats) > 1 else '')
             notes = [beat.get(k) for k in ('meaning', 'emotion', 'voice', 'expression', 'focus', 'action')]
             if beat.get('emphasis'):
-                notes.append('重读「' + '、'.join(beat['emphasis']) + '」')
+                notes.append('仅用声音加重' + '、'.join(beat['emphasis']))
             if mode == '画内':
                 notes.append('本人对口型，唇颌随字音开合' if beat['mouth'] == '可见'
                              else '保持遮挡，依字音表现下颌和面颊细动，不露嘴')
@@ -363,12 +364,92 @@ def format_time(value):
     return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
 
 
+PROMPT_LIMIT = 4000
+SHORT_GUARDS = (
+    '【默认禁止项】保持摄影原画，禁止字幕、自动转写、关键词高亮、贴纸、水印、分格线。'
+    '保留实物印刷。身份、服装、肤色、光影与场景连贯。五指结构完整，允许自然遮挡，禁止穿模、粘连、瞬移。'
+    '保持接触位置、次数、手势、同期声和物理顺序，不增动作或音效。包装、材质、结构、出料和状态连续。'
+    '说话人、音量与语气不串，口型同步，听者不跟读，不改漏台词。按镜头维持构图与运镜，禁止额外跳切、倍速、定格。'
+)
+
+
+def units(text):
+    # Conservative for interfaces counting UTF-16 code units.
+    return len(text.encode('utf-16-le')) // 2
+
+
+class PromptOverflow(ValueError):
+    pass
+
+
+def fit_prompt(text):
+    if units(text) <= PROMPT_LIMIT:
+        return text
+    full = default_prohibitions()
+    if text.endswith(full + '\n'):
+        body = text[:-len(full)-1].rstrip('\n')
+        for guard in (SHORT_GUARDS, '【默认禁止项】防止手部变形、人物换脸、包装漂移、声画错位。', '保持声画同步。'):
+            candidate = body + '\n\n' + guard + '\n'
+            if units(candidate) <= PROMPT_LIMIT:
+                return candidate
+        text = body
+    if units(text) > PROMPT_LIMIT:
+        raise PromptOverflow(f'prompt exceeds 4000 after compact guards ({units(text)}); '
+                         'reduce repeated directions or split at a reviewed boundary')
+    return text
+
+
+def fit_fifteen(plan):
+    """Adapt only short overruns for a 15s target. Never modify source evidence."""
+    source = plan['duration']
+    if not 15 < source <= 17.1 or plan.get('preserve_timing'):
+        return None
+    # Free-text timecodes cannot be safely rewritten (they may describe media).
+    descriptions = [plan['setup']] + [s[k] for s in plan['shots'] for k in ('visual', 'camera')]
+    if any(re.search(r'\d\s*秒|\d:\d\d', s) for s in descriptions):
+        return None
+    errors, warnings = check(plan)
+    if errors:
+        raise ValueError('\n'.join(errors))
+    if any('crowded' in w for w in warnings):
+        return None
+    local = copy.deepcopy(plan)
+    def clock(t):
+        return round(t * 15 / source, 6)
+    def span(item):
+        item.update(start=clock(item['start']), end=clock(item['end']))
+    def stamp(match):
+        label, start, end = match.groups()
+        return ('(' + (label or '') + format_time(clock(float(start))) +
+                ('' if not end else '–' + format_time(clock(float(end)))) + 's)')
+    local['duration'] = 15
+    for shot in local['shots']:
+        old = shot['start']
+        span(shot)
+        for field in ('visual', 'camera'):
+            shot[field] = re.sub(r'\((首态 |末态 )?(\d+(?:\.\d+)?)(?:–(\d+(?:\.\d+)?))?s\)', stamp, shot[field])
+        if 'camera_proof' in shot:
+            for frame in shot['camera_proof']['frames']:
+                frame['offset'] = round(clock(old + frame['offset']) - shot['start'], 6)
+    for line in local.get('lines', []):
+        span(line)
+        for key in ('performance', 'performance_en'):
+            for beat in line.get(key, []):
+                span(beat)
+                for point in beat.get('sync', []):
+                    point['time'] = clock(point['time'])
+    errors, warnings = check(local)
+    if errors or any('crowded' in w for w in warnings):
+        return None
+    return local
+
+
 def render(plan):
     errors, _ = check(plan)
     if errors:
         raise ValueError('\n'.join(errors))
     require_single_take(plan)
-    return _render_checked(plan)
+    return fit_prompt(_render_checked(plan))
 
 
 def _render_checked(plan):
@@ -410,6 +491,11 @@ def check_delivery(plan, prompt):
     errors, warnings = check(plan)
     if not errors:
         expected = _render_checked(plan)
+        if plan['duration'] <= TAKE_LIMIT:
+            try:
+                expected = fit_prompt(expected)
+            except ValueError as exc:
+                return [str(exc)], warnings
         if expected != prompt.replace('\r\n', '\n'):
             diff = list(difflib.unified_diff(expected.splitlines(), prompt.splitlines(),
                                            fromfile='reviewed plan', tofile='delivered prompt'))

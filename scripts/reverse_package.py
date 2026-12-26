@@ -56,6 +56,73 @@ def indexed(items, label, errors):
     return result
 
 
+def check_details(shot, facts, verified, tolerance):
+    """Bind scene, contact and sound notes to this shot, not generic defaults."""
+    sid = shot['id']
+    review = shot.get('details')
+    if not isinstance(review, dict):
+        return [f'{sid}: missing details review']
+    errors = []
+    def observed(key, role, fields):
+        fid = review.get(key)
+        fact = facts.get(fid) if isinstance(fid, str) else None
+        if (not fact or fid not in shot['fact_ids'] or fact['status'] != 'observed'
+                or fact['role'] != role):
+            errors.append(f'{sid}: {key} needs observed {role}')
+            return
+        for field in fields:
+            match = re.search(field + r'：([^；\n]+)', fact['text'])
+            if not match or match[1].strip(' 。') in ('', '未知', '待核', '同上'):
+                errors.append(f'{sid}: {key} missing {field}')
+        return fact
+
+    observed('light', 'scene', ['光源', '投影', '明暗', '反光'])
+    observed('space', 'scene', ['前景', '背景', '朝向'])
+    for key, fields in [('hands', ['手指', '轨迹', '接触', '收势']),
+                        ('entry', ['起点', '入画', '落点'])]:
+        if key not in review:
+            errors.append(f'{sid}: review {key}, use null only if absent')
+        elif review[key] is not None:
+            observed(key, 'action', fields)
+    events = review.get('contacts')
+    if not isinstance(events, list):
+        return errors + [f'{sid}: contacts must be a list']
+    if type(review.get('contact_count')) is not int or review['contact_count'] != len(events):
+        errors.append(f'{sid}: contact count differs from the reviewed action')
+    previous = -1
+    for event in events:
+        if not isinstance(event, dict):
+            errors.append(f'{sid}: invalid contact')
+            continue
+        at, sound = event.get('time'), event.get('sound')
+        hand = facts.get(review.get('hands')) if isinstance(review.get('hands'), str) else None
+        if (not hand or hand.get('shot_id') != sid or hand.get('role') != 'action'
+                or hand.get('status') != 'observed' or not number(at) or not hand['start'] <= at < hand['end'] or at <= previous):
+            errors.append(f'{sid}: contact must be ordered inside hand action')
+            continue
+        previous = at
+        views = [verified[k] for k in hand['evidence_ids']]
+        if not any(e['channel'] == 'frame' and abs(e['start']-at) <= min(tolerance, .05)
+                   or e['channel'] == 'clip' and e['start'] <= at < e['end'] for e in views):
+            errors.append(f'{sid}: no image at contact {at}')
+        if sound is None:
+            if event.get('silent') is not True:
+                errors.append(f'{sid}: missing sound or explicit silent contact')
+            continue
+        f = facts.get(sound) if isinstance(sound, str) else None
+        if (not f or sound not in shot['fact_ids'] or f['role'] != 'sound'
+                or f['status'] != 'observed' or event.get('silent')
+                or abs(f['start'] - at) > min(tolerance, .05)
+                or not any(verified[k]['channel'] == 'audio'
+                           and verified[k]['start'] <= f['start'] < verified[k]['end']
+                           for k in f['evidence_ids'])):
+            errors.append(f'{sid}: contact {at} needs synchronized source audio')
+    sounds = [e.get('sound') for e in events if isinstance(e, dict) and isinstance(e.get('sound'), str)]
+    if len(sounds) != len(set(sounds)):
+        errors.append(f'{sid}: do not reuse a single impact for several contacts')
+    return errors
+
+
 def check(data, base):
     errors, warnings = [], []
     if not isinstance(data, dict):
@@ -238,6 +305,12 @@ def check(data, base):
         elif (not prompt_contract.interval(q, duration) or q['start'] < shot_map[q['shot_id']]['start']
               or q['end'] > shot_map[q['shot_id']]['end']):
             errors.append('open question interval escapes shot')
+    if not errors and ('detail_contract' in data or any('details' in s for s in shots)):
+        if type(data.get('detail_contract')) is not int or data['detail_contract'] != 1:
+            errors.append('detail_contract must be 1')
+        else:
+            for shot in shots:
+                errors.extend(check_details(shot, facts, verified, tolerance))
     if not errors:
         try:
             plan = build_plan(data)
@@ -289,6 +362,10 @@ def build_plan(data, english=False):
                 return f"(末态 {shot['end']:g}s) " + f[key]
             return f"({f['start']:g}–{f['end']:g}s) " + f[key]
         visual = '\n'.join(timed(f) for f in supported if f['role'] != 'camera')
+        if 'details' in shot:
+            for contact in shot['details']['contacts']:
+                label = '接触瞬间，无额外拟音' if contact.get('silent') else '接触与现场声同步'
+                visual += f"\n({contact['time']:g}–{contact['time']:g}s) {label}"
         camera = '\n'.join(timed(f) for f in supported if f['role'] == 'camera')
         shots.append(dict(id=shot['id'], start=shot['start'], end=shot['end'], visual=visual, camera=camera))
     lines = copy.deepcopy(data.get('lines', []))
@@ -319,6 +396,8 @@ def build_plan(data, english=False):
                         raise ValueError('performance_en cannot change beat timing, bindings or literal emphasis')
                 line['performance'] = copy.deepcopy(translated)
     plan = dict(duration=data['duration'], setup=setup, authoritative_copy=data['authoritative_copy'], shots=shots, lines=lines)
+    if data.get('preserve_timing'):
+        plan['preserve_timing'] = True
     if 'director_contract' in data and not english:
         plan['director_contract'] = data['director_contract']
         for source, target in zip(data['shots'], shots):
@@ -377,16 +456,43 @@ def compile_package(source, output, english=False):
     temporary = Path(tempfile.mkdtemp(prefix='.reverse-', dir=output.parent))
     try:
         direct = data.get('delivery', 'direct') == 'direct'
-        long_form = plans['zh']['duration'] > prompt_contract.TAKE_LIMIT
+        limit = data.get('max_duration_seconds', prompt_contract.TAKE_LIMIT)
+        if not number(limit) or limit <= 0:
+            raise ValueError('invalid max_duration_seconds')
+        limit = min(limit, prompt_contract.TAKE_LIMIT)
+        long_form = plans['zh']['duration'] > limit
+        if direct and limit == 15 and long_form:
+            fitted = {locale: prompt_contract.fit_fifteen(plan) for locale, plan in plans.items()}
+            if all(fitted.values()):
+                source_plans = plans
+                plans = fitted
+                long_form = False
+                warnings.append(f"Retimed {data['duration']}s to 15s. Compare source timing in timeline.md.")
+            else:
+                source_plans = None
+        else:
+            source_plans = None
+        if direct and not long_form:
+            try:
+                for plan in plans.values():
+                    prompt_contract.render(plan)
+            except prompt_contract.PromptOverflow:
+                if source_plans:
+                    plans, source_plans = source_plans, None
+                    warnings.pop()  # Revert the tentative 15-second fit before splitting.
+                warnings.append('Prompt exceeds 4000 after compaction. Split on reviewed boundaries.')
+                long_form = True
         status = 'waiting_for_review' if not direct else ('needs_segmentation' if long_form else 'draft')
         if long_form:
-            warnings.append('全片超过 30 秒。核对计划和交接证据后，用 segment_plan.py 分段导出，禁止整片直投。')
+            warnings.append(f'Use segment_plan.py --max-duration {limit:g} with verified boundaries before delivery.')
         files = {}
         def write(name, value):
             path = temporary / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value, encoding='utf-8', newline='\n')
             files[name] = digest(path)
+        if source_plans:
+            write('source-plan.json', json.dumps(source_plans['zh'], ensure_ascii=False, indent=2) + '\n')
         write('plan.json', json.dumps(plans['zh'], ensure_ascii=False, indent=2) + '\n')
         if direct:
             if not long_form:
@@ -450,6 +556,8 @@ def main():
         source = read_json(args.source)
         if not isinstance(source, dict):
             raise ValueError('root must be object')
+        if source.get('detail_contract') != 1:
+            raise ValueError('缺少光影、空间、手部与同期声核对，见 references/jimeng-prompt.md detail_contract: 1')
         if source.get('director_contract') != 1:
             raise ValueError('新原片复刻须先核对景别和运镜，见 references/jimeng-prompt.md 及 director_contract: 1')
         result = compile_package(args.source, args.output, args.english)

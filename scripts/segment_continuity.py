@@ -330,7 +330,7 @@ def timeline(plans, receipt):
     for local, entry in zip(plans, receipt['segments']):
         origin = entry['source_start']
         def clock(t):
-            return sec(offset(t, -origin))
+            return sec(offset(round(t / receipt['timing_scale'], 6) if 'timing_scale' in receipt else t, -origin))
         rows.extend(['', f"## 第 {entry['segment']} 段 · 全片 {sec(origin)}—{sec(entry['source_end'])} 秒", ''])
         if origin:
             rows.append('同镜续拍，按接点前的有效画面和运动接入。' if origin in receipt['continuous_joins']

@@ -150,6 +150,8 @@ class LongForm(unittest.TestCase):
         page = self.page(moved)
         self.assertEqual(page['title'], title)
         for i, group in enumerate(page['groups'], 1):
+            for mode in group['modes']:
+                self.assertTrue(mode['prompt'].startswith('严禁出现任何字幕。' * 3 + '对白仅通过声音呈现'))
             main, plain = group['modes'][:2]
             self.assertEqual(main['prompt'], (folder/f'segment-{i:03d}'/'prompt.md').read_text(encoding='utf8'))
             self.assertIn(main['prompt'], (moved/'全部提示词.txt').read_text(encoding='utf8'))

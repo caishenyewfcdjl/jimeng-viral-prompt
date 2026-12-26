@@ -73,6 +73,12 @@ def adapt(plan, target, profile=None, assets=None, reference_mode='product_image
     if reference_mode not in ('product_image_only', 'text_only', 'multimodal'):
         raise ValueError('unknown reference mode')
     if profile is not None:
+        if (target == 'jimeng' and isinstance(profile, dict)
+                and profile.get('max_duration_seconds') == 15):
+            fitted = prompt_contract.fit_fifteen(plan)
+            if fitted:
+                warnings.append(f"Retimed {plan['duration']}s to 15s; review speech and contact timing")
+                plan = fitted
         validate_profile(profile, target, plan)
     assets = [] if assets is None else assets
     if not isinstance(assets, list):
@@ -225,16 +231,18 @@ def export(plan_file, output, target='jimeng', profile_file=None, assets_file=No
         raise ValueError('assets file must contain an array')
     converted, warnings, sound_handoff = adapt(plan, target, profile, assets, reference_mode)
     prompt = render_target(converted, target, sound_handoff)
+    if target == 'jimeng':
+        prompt = prompt_contract.fit_prompt(prompt)
     payload = dict(schema_version=1, target=target, model_version=profile['model_version'] if profile else None,
                    format='local prompt package, not an executable API request', api_ready=False,
                    reference_mode=reference_mode, plan=converted, assets=assets if assets is not None else [],
                    audio_route='postproduction' if sound_handoff else 'native_audio_requested_or_unverified',
                    capability_profile=profile, capability_independently_verified=False)
     files = {'prompt.md': prompt.encode('utf-8'), 'package.json': json_bytes(payload),
-             'audio.md': audio_text(plan).encode('utf-8')}
+             'audio.md': audio_text(converted).encode('utf-8')}
     if profile and profile['negative_prompt'] == 'separate':
         # This is a copy surface for interfaces with a separate field, not a guessed API key.
-        files['negative.md'] = '字幕、标题、贴纸、角标、水印、悬浮文字及任何画面叠加文案。\n'.encode('utf-8')
+        files['negative.md'] = '字幕、标题、贴纸、角标、水印、悬浮文字。\n'.encode('utf-8')
     receipt = dict(schema_version=1, target=target, source_plan_sha256=digest(raw),
                    profile_sha256=digest(profile_raw) if profile_raw is not None else None,
                    assets_sha256=digest(asset_raw) if asset_raw is not None else None,

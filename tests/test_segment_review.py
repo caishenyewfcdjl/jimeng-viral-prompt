@@ -120,10 +120,18 @@ class SegmentReviewIntegration(unittest.TestCase):
                         '-f', 'lavfi', '-i', 'sine=frequency=800:sample_rate=24000:duration=1',
                         '-c:v', 'ffv1', '-c:a', 'pcm_s16le', str(self.video)],
                        capture_output=True, check=True, timeout=30)
+        sample = plan()
+        sample['shots'][0]['visual'] += '(0.5–0.5s) 接触与现场声同步'
+        self.plan.write_text(json.dumps(sample), encoding='utf-8')
         a, b = self.root/'first', self.root/'second'
         review.review(self.video, self.plan, a, join_at=.5)
         report = review.review(self.video, self.plan, b, previous_review=a/'review.json')
         self.assertEqual(report['seam']['crossing_lines'], ['l'])
+        cue = report['contact_windows'][0]
+        self.assertEqual(cue['indexes'], [3, 4, 5, 6, 7])
+        self.assertTrue((b/cue['sheet']).is_file())
+        with wave.open(str(b/cue['sound_file']), 'rb') as clip:
+            self.assertEqual(clip.getnframes(), 12000)
         with Image.open(b/'join.jpg') as image:
             self.assertEqual(image.width, 512)
         with wave.open(str(b/'join.wav'), 'rb') as sound:

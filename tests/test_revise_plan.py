@@ -135,7 +135,7 @@ class RevisePlanTest(unittest.TestCase):
             receipt = module.write_revision(base, patch_file, output)
             self.assertEqual(base.read_bytes(), raw)
             self.assertEqual(hashlib.sha256((output / 'prompt.md').read_bytes()).hexdigest(), receipt['prompt_sha256'])
-            self.assertIn('严禁出现字幕', (output / 'prompt.md').read_text(encoding='utf-8'))
+            self.assertTrue((output / 'prompt.md').read_text(encoding='utf-8').startswith('严禁出现任何字幕。' * 3))
             frozen = {p.name: p.read_bytes() for p in output.iterdir()}
             with self.assertRaises(FileExistsError):
                 module.write_revision(base, patch_file, output)
